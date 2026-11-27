@@ -943,3 +943,11 @@ t_texture_quality: t_texture_quality.m $(MTL_T_DEP)
 check_t_texture_quality: t_texture_quality
 	DM_NVN_TEX_MIP_SKIP=0 MTL_DEBUG_LAYER=1 ./t_texture_quality
 	@for levels in 1 2 3; do DM_NVN_TEX_MIP_SKIP=512 DM_NVN_TEX_MIP_LEVELS=$$levels MTL_DEBUG_LAYER=1 ./t_texture_quality || exit $$?; done
+
+# Pool-table copy-on-write, cross-submission POOL_SUB_MS validation, and placed-texture res_check (Refs #1810); its placed-texture checks need upstream's residency of placed textures (DM_NVN_RES_PLACED_PARENT=1, off by default here)
+t_pool_cow_residency: t_pool_cow_residency.m $(MTL_T_DEP)
+	clang $(CFLAGS) -fobjc-arc -o $@ t_pool_cow_residency.m ../../host/crash.c ../../host/hle_bigstack.c t_host_stubs.c $(filter-out ../nvn/nvn_mtl.m,$(GFX)) $(FW)
+.PHONY: check_t_pool_cow_residency
+check_t_pool_cow_residency: t_pool_cow_residency
+	DM_NVN_RES_PLACED_PARENT=1 MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=0 ./t_pool_cow_residency
+	DM_NVN_RES_PLACED_PARENT=1 MTL_DEBUG_LAYER=1 DM_NVN_ENC_THREAD=1 ./t_pool_cow_residency
