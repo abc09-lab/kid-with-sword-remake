@@ -1,0 +1,60 @@
+NVN(nvnWindowAcquireTexture, NVNwindowAcquireTextureResult, NVNwindow *w, NVNsync *s, int *idx) {
+    win_t *o = (win_t *)w;
+    if (o->offscreen) {   // nothing shows its frames, so nothing holds a texture: free once the commands before this point are done
+        int n = window_active(o);
+        *idx = n ? o->next++ % n : 0;
+        if (s) nvn_sync_set_acq_fence((sync_t *)s, mtl_last_fence());
+        return NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS;
+    }
+    // If a prior deferred acquire on this window was never waited on via CPU nvnSyncWait (e.g. only nvnQueueWaitSync), drain its pacing & ticket wait now so pacing stays one wait per frame
+    pthread_mutex_lock(&acq_mu);
+    acq_wait_t *prev = (acq_wait_t *)o->pending_acq;
+    o->pending_acq = NULL;
+    pthread_mutex_unlock(&acq_mu);
+    if (prev) { int dummy = 0; acq_wait_run(prev, UINT64_MAX, &dummy, NULL); acq_wait_unref(prev); }
+
+    int n = window_active(o);
+    *idx = n ? o->next++ % n : 0;
+    if (!dm_detclock_enabled()) {   // Register the acquire thread as a time-constraint thread (no longer registered only when it "arrived early": it must also declare itself when it is constantly behind in the hot state)
+        uint64_t period = present_period(o);
+        rt_acquire(rt_period_ns(o, period));
+    }
+    // Snapshot this slot's earliest display-release time and take ownership of its previous present receipt and successor-present receipt atomically,
+    // before a concurrent present thread can enqueue a new present for *idx. Horizon hands an image back once the compositor has taken the next present
+    // in its place, so the GPU has finished that later frame: games pace their CPU-written per-frame data by the acquire's sync alone (Xenoblade DE/3/2).
+    uint64_t at = 0, tk = 0, nx = 0;
+    int acq_next = acq_next_on();
+    pthread_mutex_lock(&acq_mu);
+    if (*idx >= 0 && *idx < 4) {
+        at = o->avail[*idx];
+        tk = o->ticket[*idx]; o->ticket[*idx] = 0;
+        nx = o->next_ticket[*idx]; o->next_ticket[*idx] = 0;
+    }
+    pthread_mutex_unlock(&acq_mu);
+    if (!acq_next && nx) { nvn_queue_present_release(nx); nx = 0; }
+
+    if (!s) {
+        int dummy = 0;
+        acq_pace_do(o, at, UINT64_MAX, UINT64_MAX, &dummy);
+        if (tk) {
+            uint64_t w0 = now_ns();
+            if (acq_next) nvn_queue_present_gpu_wait_timeout(tk, UINT64_MAX, 1);
+            else nvn_queue_present_wait(tk);
+            nvn_queue_present_release(tk);
+            atomic_fetch_add(&g_pq_wait_ns, now_ns() - w0);
+        }
+        if (nx) {
+            uint64_t w0 = now_ns();
+            nvn_queue_present_gpu_wait_timeout(nx, UINT64_MAX, 0);
+            nvn_queue_present_release(nx);
+            atomic_fetch_add(&g_pq_wait_ns, now_ns() - w0);
+        }
+        return NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS;
+    }
+
+    acq_wait_t *aw = calloc(1, sizeof *aw);
+    if (!aw) die("acquire wait allocation failed");
+    aw->win = o;
+    aw->avail = at;
+    aw->ticket = tk;
+    aw->next = nx;

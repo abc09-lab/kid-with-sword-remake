@@ -1,6 +1,5 @@
 // Invalid completion timestamps must not poison frame or upload timing accumulators.
 // Exercise the production helpers directly: no GPU fault or game is needed.
-// kid-with-sword-remake L8.3: upstream's mtl_gpu_done checks and its ring-slot reuse case need upstream work this port has not (mtl_gpu_done, frame tags f + 1); left out
 #include "../nvn/nvn_mtl.m"
 void *front_metal_layer(void) { return NULL; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
@@ -24,10 +23,12 @@ int main(void) { @autoreleasepool {
         gpu_tag_begin(frame);
         t1 = 123;
         CHECK(mtl_gpu_ms(frame) == -1, "pending completion stays unavailable");
+        CHECK(mtl_gpu_done(frame, &t1) == 0, "pending completion keeps mtl_gpu_done running");
         gpu_tag_done(frame, bad[i][0], bad[i][1]);
         CHECK(mtl_gpu_ms(frame) == 0, "invalid timestamps contribute no duration");
         CHECK(!mtl_gpu_span(frame, &t0, &t1), "invalid timestamps contribute no span");
         t1 = 123;
+        CHECK(mtl_gpu_done(frame, &t1) == 1 && t1 == 0, "invalid timestamps leave mtl_gpu_done end at 0");
         CHECK(atomic_load(&g_gpu[frame % GRING].pending) == 0, "invalid completion still retires");
     }
     gpu_tag_begin(frame); gpu_tag_begin(frame); gpu_tag_begin(frame);
@@ -35,11 +36,19 @@ int main(void) { @autoreleasepool {
     gpu_tag_done(frame, start, now + 3600);
     t1 = 123;
     CHECK(mtl_gpu_ms(frame) == -1, "invalid completion does not retire other work");
+    CHECK(mtl_gpu_done(frame, &t1) == 0, "remaining work keeps mtl_gpu_done running");
     gpu_tag_done(frame, start - 1, start);
     CHECK(fabs(mtl_gpu_ms(frame) - 2000) < 0.001, "mixed frame retains only valid work");
     CHECK(mtl_gpu_span(frame, &t0, &t1), "valid work retains its span");
     CHECK(t0 == (uint64_t)((start - 1) * 1e9) && t1 == (uint64_t)(end * 1e9), "span excludes invalid endpoint");
     t1 = 0;
+    CHECK(mtl_gpu_done(frame, &t1) == 1 && t1 == (uint64_t)(end * 1e9), "mtl_gpu_done retains latest valid end");
+    frame++;
+    gpu_tag_begin(frame); gpu_tag_begin(frame + GRING);
+    gpu_tag_done(frame, start, end);
+    CHECK(mtl_gpu_ms(frame + GRING) == -1, "late completion cannot retire a reused ring slot");
+    gpu_tag_done(frame + GRING, start, end);
+    CHECK(fabs(mtl_gpu_ms(frame + GRING) - 1000) < 0.001, "new ring slot retains its own duration");
     printf("t_gpu_timing: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 } }

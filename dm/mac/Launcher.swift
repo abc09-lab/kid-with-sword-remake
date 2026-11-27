@@ -4,6 +4,7 @@
 // first, the others under Advanced settings, each in the list's sections. Play puts the settings into this process's environment, which the host inherits; Quit and closing the window end the
 // app without the game. "Show this window at launch" off: no window unless Option is held at launch, and launcher.c applies the saved choices. The window never takes focus by itself: an app
 // opened in the background (open -g) keeps its window behind until the player switches to it
+import AVFAudio
 import AppKit
 import QuartzCore
 import SwiftUI
@@ -54,6 +55,24 @@ enum SaveCheck {
             switch a.runModal() {
             case .alertFirstButtonReturn: return .play(r.localChoice)
             case .alertSecondButtonReturn: return .play(r.cloudChoice)
+            default: return .cancel
+            }
+        case .missing:
+            guard let r else { return .play(nil) }
+            let a = NSAlert()
+            a.messageText = SaveSyncReport.missingTitle
+            a.informativeText = r.missingMessage(here: "Mac")
+            a.alertStyle = .warning
+            a.addButton(withTitle: "Try Again")
+            a.addButton(withTitle: "Play Without Sending")
+            a.addButton(withTitle: r.sendLabel(here: "Mac"))
+            a.addButton(withTitle: cancel)
+            a.buttons[2].hasDestructiveAction = true
+            a.buttons[3].keyEquivalent = "\u{1b}"
+            switch a.runModal() {
+            case .alertFirstButtonReturn: return .retry
+            case .alertSecondButtonReturn: return .play("offline")   // this Mac's save, not sent: the next start compares again
+            case .alertThirdButtonReturn: return .play(r.localChoice)   // local:none
             default: return .cancel
             }
         case .unreadable:
@@ -347,24 +366,79 @@ enum LauncherWindowLayout {
     }
 }
 
-// 1: Play (the window's settings are in the environment), 0: the player quit, 2: no window (no launcher.json, or "Show this window at launch" off): launcher.c applies the saved choices
+// The microphone consent and launch-key record launcher.c calls (from nxnative's Mac launcher, kept with this fork's window)
+// Called on the main thread after settings and cloud-save decisions. The OS can present
+// its consent alert even when the settings window is suppressed.
+@_cdecl("dm_mac_microphone_consent")
+public func dmMacMicrophoneConsent() -> Int32 {
+    switch AVAudioApplication.shared.recordPermission {
+    case .granted: return 1
+    case .undetermined:
+        _ = NSApplication.shared
+        var allowed: Bool?
+        AVAudioApplication.requestRecordPermission { granted in
+            DispatchQueue.main.async { allowed = granted }
+        }
+        while allowed == nil {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        if allowed == true {
+            fputs("launcher: microphone permission allowed\n", stderr)
+            return 1
+        }
+    default: break
+    }
+    fputs("launcher: microphone permission denied\n", stderr)
+    return 0
+}
+
+private var cachedLauncherSettings: [Setting]?
+private var loadedLauncherSettings = false
+
+private func launcherSettings() -> [Setting]? {
+    if loadedLauncherSettings { return cachedLauncherSettings }
+    loadedLauncherSettings = true
+    guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"),
+          let data = try? Data(contentsOf: url) else { return nil }
+    guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data) else {
+        fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr)
+        return nil
+    }
+    cachedLauncherSettings = file.settings
+    return file.settings
+}
+
+// Record which settings in dm/launcher.json are already set in the launch environment, before launcher.c reads env.txt.
+@_cdecl("dm_mac_record_launch_keys")
+public func dmMacRecordLaunchKeys() {
+    let settings = launcherSettings() ?? []
+    let keys = settings.map(\.env).filter { getenv($0) != nil }
+    setenv("DM_ENV_LAUNCH_KEYS", keys.joined(separator: " "), 1)
+}
+
+// 1: start the game (the window's settings, or the saved choices without one, are in the environment), 0: the player quit. showWindow 0 (DM_LAUNCHER=0, --no-launcher): no window, the saved choices apply (nxnative's interface)
 @_cdecl("dm_mac_launcher")
-public func dmMacLauncher() -> Int32 {
-    guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return 2 }
-    guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return 2 }
+public func dmMacLauncher(_ showWindow: Int32) -> Int32 {
+    guard let settings = launcherSettings(), !settings.isEmpty else { return 1 }
+    if showWindow == 0 {
+        LauncherModel(settings).apply(persist: false)
+        return 1
+    }
     if (UserDefaults.standard.object(forKey: "window.show") as? Bool) == false && !NSEvent.modifierFlags.contains(.option) {
         fputs("launcher: settings window off (hold Option at launch to show it)\n", stderr)
-        return SaveCheck.withoutWindow() ? 2 : 0
+        guard SaveCheck.withoutWindow() else { return 0 }
+        LauncherModel(settings).apply(persist: false)
+        return 1
     }
-    let model = LauncherModel(file.settings)
+    let model = LauncherModel(settings)
     let app = NSApplication.shared, launcher = Launcher(model)
     app.setActivationPolicy(.regular)
     app.delegate = launcher
-    fputs("launcher: \(file.settings.count) settings shown\n", stderr)
+    fputs("launcher: \(settings.count) settings shown\n", stderr)
     app.run()
     CATransaction.flush()   // finish's order-out
     app.setActivationPolicy(.prohibited)   // the host is the game's app from here on
     guard launcher.play else { fputs("launcher: quit without starting the game\n", stderr); return 0 }
-    model.apply()
+    model.apply(persist: true)
     return 1
 }

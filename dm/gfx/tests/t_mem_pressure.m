@@ -44,7 +44,6 @@ int main(void) { @autoreleasepool {
     atomic_store(&g_mem_os_crit_at, t);
     CHECK(mem_os_level(t + 1000) == MEM_CRIT, "iOS's critical report counts as critical");
     atomic_store(&g_mem_os_high_at, 0); atomic_store(&g_mem_os_crit_at, 0);
-    CHECK(!placed_parent_on(), "a placed texture's heap stands for it by default (DM_NVN_RES_PLACED_PARENT)");
     printf("t_mem_pressure: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 } }

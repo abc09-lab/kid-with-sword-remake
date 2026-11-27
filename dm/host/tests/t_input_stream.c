@@ -29,6 +29,7 @@ int dm_mic_copy(uint64_t from, int16_t *dst, int n) {
 }
 static int checks, failed;
 #define CHECK(label, c) do { checks++; if (!(c)) { failed++; printf("FAIL: %s\n", label); } } while (0)
+void dm_audio_device_changed(void) {}   // renderer notification delivery is checked by t_audren_work (as t_audio.c)
 int main(void) {
     char names[8][256]; memset(names, 0, sizeof names);
     f_on = 0; CHECK("no device listed without the microphone", h_is_List(names[0], 8) == 0);

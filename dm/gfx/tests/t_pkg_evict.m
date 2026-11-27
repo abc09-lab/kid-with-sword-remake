@@ -58,10 +58,7 @@ int main(void) { @autoreleasepool {
     CHECK("the used, GPU-written and pinned ones stay", tex_get(t[1].serial) && tex_get(t[2].serial) && tex_get(t[3].serial));
     CHECK("its texture ID is marked", g_treg[ID0].evicted && !g_treg[ID0].view && !pool_seen(ID0));
     mtl_sub_begin(); finish(); mtl_drain();
-    // The copy leaves the set when its deferred release drains after a later completion; upstream's single check raced it (2 of 10 runs at d08d7da6), so allow up to 1 s
-    int gone = 0;
-    for (int k = 0; k < 100 && !gone; k++) { @autoreleasepool { id<MTLTexture> c = copy[0]; gone = !c || !resident(c); } if (!gone) { mtl_sub_begin(); finish(); mtl_drain(); usleep(10000); } }
-    CHECK("the freed copy left the residency set", gone);
+    @autoreleasepool { id<MTLTexture> c = copy[0]; CHECK("the freed copy left the residency set", !c || !resident(c)); }
     @autoreleasepool { id<MTLTexture> c = copy[1]; CHECK("the used one is still resident", c && resident(c)); }
     // The walk leaves it the dummy (it would make a texture this small up front), the others keep theirs
     CHECK("the table entry reads the dummy", entry(ID0, NULL) == dummy);
