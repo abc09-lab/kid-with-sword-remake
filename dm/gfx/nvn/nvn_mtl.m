@@ -3515,12 +3515,28 @@ static void pkg_edge_ranges(const tex_t *t, uintptr_t r[2][2], uintptr_t *ia, ui
 static void pkg_edges_drop(NvPkg *pk) {
     for (int i = 0; i < 2; i++) { if (!pk->eb) free(pk->edge[i]); pk->edge[i] = NULL; pk->edge_n[i] = 0; }
 }
+static _Atomic uint64_t g_pkg_edge_fails, g_pkg_edge_fail_bytes;
+static void pkg_edge_fail(size_t n, const tex_t *t, const char *why) {
+    atomic_fetch_add_explicit(&g_pkg_edge_fail_bytes, (uint64_t)n, memory_order_relaxed);
+    if (atomic_fetch_add_explicit(&g_pkg_edge_fails, 1, memory_order_relaxed) == 0)
+        MLOG("[RED] packaged-texture edge snapshot skipped (%s, %zu bytes, ser=%llu %ux%u format %#x): such textures are re-uploaded on the next write beside them", why, n,
+             (unsigned long long)t->serial, t->d.width, t->d.height, t->d.format);
+}
 static void pkg_edges_take(NvPkg *pk, const tex_t *t) {   // right after an upload, with its stamp in pk->stamp
     pkg_edges_drop(pk);
     if (pk->sparse || !pk->span || !t->mem) return;
     uintptr_t r[2][2], ia, ie; pkg_edge_ranges(t, r, &ia, &ie);
-    for (int i = 0; i < 2; i++) if (r[i][1] > r[i][0]) { pk->edge_n[i] = (uint32_t)(r[i][1] - r[i][0]);
-        pk->edge[i] = pk->eb ? (uint8_t *)pk->eb.contents + (i ? r[0][1] - r[0][0] : 0) : malloc(pk->edge_n[i]); memcpy(pk->edge[i], (const void *)r[i][0], pk->edge_n[i]); }
+    // nxnative b9a3364d (L8.3): a failed allocation (malloc under iOS virtual-address exhaustion, or a shared buffer without contents / too short) leaves no snapshot, so
+    // pkg_edges_clean takes the conservative re-upload path instead of copying into NULL
+    size_t n0 = (size_t)(r[0][1] - r[0][0]), n1 = (size_t)(r[1][1] - r[1][0]);
+    uint8_t *eb_base = pk->eb ? (uint8_t *)pk->eb.contents : NULL;
+    if (pk->eb && (!eb_base || pk->eb.length < n0 + n1)) { pkg_edge_fail(n0 + n1, t, "shared buffer too short"); return; }
+    for (int i = 0; i < 2; i++) if (r[i][1] > r[i][0]) {
+        size_t n = (size_t)(r[i][1] - r[i][0]);
+        uint8_t *dst = eb_base ? eb_base + (i ? n0 : 0) : malloc(n);
+        if (!dst) { pkg_edge_fail(n, t, "allocation failed"); pkg_edges_drop(pk); return; }
+        pk->edge[i] = dst; pk->edge_n[i] = (uint32_t)n; memcpy(dst, (const void *)r[i][0], n);
+    }
     // A write after the upload's stamp may have reached the copy but not the upload: then there is no copy to trust, and the next write re-uploads as before
     if (nvn_dirty_since_span(pk->span, t->mem, t->L.size, pk->stamp)) pkg_edges_drop(pk);
 }
@@ -3536,7 +3552,7 @@ static id<MTLBuffer> pkg_edges_gpu(NvPkg *pk, const tex_t *t, uint64_t *e0n, uin
     if (!n0 && !n1) return nil;
     if (!pk->eb) {
         id<MTLBuffer> b = [g_dev newBufferWithLength:n0 + n1 options:MTLResourceStorageModeShared];
-        if (!b) return nil;
+        if (!b || !b.contents) return nil;   // (nxnative b9a3364d)
         res_add(b);
         for (int i = 0; i < 2; i++) if (pk->edge_n[i]) { memcpy((uint8_t *)b.contents + (i ? n0 : 0), pk->edge[i], pk->edge_n[i]); free(pk->edge[i]); pk->edge[i] = (uint8_t *)b.contents + (i ? n0 : 0); }
         pk->eb = b;
