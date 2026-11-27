@@ -56,6 +56,8 @@ Brought up on the Mac: the ATLUS logo, the title, the puzzle type choice, the Go
 
 ## Mac routes
 
+- 2026-11-21, 16 GB M6, macOS 27.2.1, Xcode 27.2, chain `df1800562702`: full regression of [submission streaming](../../../docs/reference/frame-rate.md#a-submission-copied-whole-before-its-first-commands-could-start) against main `d0824312`. Both revisions built all 3,128 shaders with identical outputs, passed all 1,244 pipeline interfaces, and completed the 180-second fresh-save route (frames 5,351 and 5,366). The 120 / 150 s screenshots differed by 0 / 1 dHash bits and 0.24 / 0.27 RGB units. Both kept 29.9 fps, with frame p50 33.34 / 33.33 ms and p99 34.18 / 34.17 ms; no new red diagnostic.
+
 - From a fresh save, `DM_KEYS="5:A*25/2,60:Plus*14/4,61:Y*14/4,62:A*14/4"` skips the intro scenes into the first Nightmare stage (about frame 3,300); `120:LUp~0.4*40/1.5` then climbs.
 - `smoke.tsv` uses only `DM_KEYS="5:A*25/2"`, then waits through the entire anime intro. Golden Playhouse is visible by frame 3,600; a host that flags the last picture stays black.
 
