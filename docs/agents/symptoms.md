@@ -861,6 +861,9 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Rendering
 
+- a direct zero-sized grid changes replay state or reaches Metal's invalid empty-grid dispatch API. → [Direct compute dispatches with an empty grid](../reference/rendering.md#direct-compute-dispatches-with-an-empty-grid)
+- Shader Validation aborts with `Texture is not resident` in a fragment sampling copy even though the texture's heap is resident. → [Views of placed textures need their parent resident](../reference/rendering.md#views-of-placed-textures-need-their-parent-resident)
+- a compressed texture's Metal copy and guest storage disagree after a GPU copy. FIFA 23 shows a corrupt checkerboard in place of the controller-button glyph before Select. → [GPU copies into compressed IMAGE textures](../reference/rendering.md#gpu-copies-into-compressed-image-textures)
 - clang reports null dereferences in `nvnWindowInitialize` and `clear_tex`; clearing a null texture crashes with `DM_NVN_PASSDUMP=1`. → [Null textures in diagnostic logs](../reference/rendering.md#null-textures-in-diagnostic-logs)
 - Metal aborts on a texture descriptor with an absurd size (`height (1869367126) greater than … 16384`). → [Texture objects copied into command records](../reference/rendering.md#texture-objects-copied-into-command-records)
 - a decoded movie stays black even though its YUV textures contain the picture; disabling its depth test makes it visible. → [New textures start as zero](../reference/rendering.md#new-textures-start-as-zero)
