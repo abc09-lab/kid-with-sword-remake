@@ -107,7 +107,15 @@ final class LauncherModel: ObservableObject {
     }
     // A row's starting value: the env file's, when it set one the row takes, else this phone's own (deviceDefaults), else the game's default
     func base(_ s: Setting) -> String {
-        fromFile[s.env].flatMap { s.accepts($0) ? $0 : nil } ?? LauncherModel.deviceDefaults[s.env].flatMap { s.accepts($0) ? $0 : nil } ?? s.def
+        if let v = fromFile[s.env], s.accepts(v) { return v }
+        // kid-with-sword-remake L9.5: with frame generation on, the render scale starts at 0.50. Frame generation shows every picture, the game's own frames too, at
+        // DM_FRAMEGEN_SCALE of the screen (0.5 in the fork's env file: 1072x492 on an iPhone 18 Pro) and MetalFX brings it back up, so 3D drawn at 0.6 (1432x658) was
+        // drawn and then shrunk away; at 0.5 (about 1193x548) it is still over what is shown, for about 30% fewer pixels in the game's heaviest passes
+        #if os(iOS)
+        if s.env == "DM_RENDER_SCALE", LauncherModel.unavailable["DM_FRAMEGEN"] == nil, s.accepts("0.50"),
+           (values["DM_FRAMEGEN"] ?? (ignoreSaved ? nil : defaults.object(forKey: "launcher.DM_FRAMEGEN") as? String)) == "1" { return "0.50" }
+        #endif
+        return LauncherModel.deviceDefaults[s.env].flatMap { s.accepts($0) ? $0 : nil } ?? s.def
     }
     private func isBase(_ s: Setting, _ v: String) -> Bool {
         let b = base(s)
