@@ -32,33 +32,30 @@
 > [!NOTE]
 > **Not an emulator.** The game's own code runs directly on the Apple chip, with its graphics rebuilt on Metal. Nothing from the game is in this repository or in any release: you build the app yourself from your own copy of the game. Not affiliated with Nintendo.
 
-## Latest: L8.1
+## Latest: L10
 
-L8 is about **smooth, steady play on more iPhones**, a fix for modded characters, and an ocarina microphone you can actually use. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
-
-**Mods**
-
-- **Modded Link models no longer go invisible.** A mod's piece of Link that the game set up too early in a session (loading a save within about 20 seconds of starting) was never drawn, which is why the Goku mod vanished on some launches. With a mod on, the game now ignores input for its first 20–25 seconds and shows a **"Getting your mods ready…"** countdown, so a save always loads after that point. With no mod on there is no wait.
-
-**Ocarina microphone**
-
-- **Mic Sensitivity is a 0–100 % slider** (60 % is the old Normal, 90 % the old High).
-- **Test Microphone** (All Settings → Controls): live meters for your microphone and for what the game hears, a light when the game would take it as a note, your pitch and the nearest ocarina note, and the slider applied live.
+L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
 
 **Smoother play**
 
-- **No CPU stalls from memory the game writes all the time** (nxnative PR #3180): a page the game kept writing could make its threads fault over and over, costing frames and, in Castle Town, stopping them.
-- **Saving the shader archive no longer stalls a frame** that needs a new pipeline (upstream).
-- **Game data is read ahead in the background** when the game sets it up (L7.7): long pauses at area loads went from 9 to 1 in a test run.
-- **Memory is made GPU-ready a little each frame** instead of all at once at an area change (L7.8).
+- **Far fewer dropped frames.** In normal play L9.7 dropped about 85 % fewer frames than L8 on an iPhone 18 Pro (a median of 1.5 per 300 frames against 10).
+- **Less CPU work every frame** (L10): nxnative's per-draw caches and lighter command handling (PR #3344), so the game keeps up when iOS slows the phone's CPU after a few minutes of play. Not measured on a phone yet.
+- **Lighter shaders on the GPU** (L10, nxnative): the iPhone GPU's hidden-surface removal works again for shaders that read the game's texture tables, and reads of the game's memory are faster.
+- **New screen buffers cleared for free** (L9.7): the drawing pass that first uses one clears it, instead of a separate copy. In the game's busiest area: 1 dropped frame per 300 instead of 11–27.
+- **Render Scale starts at 0.5 with Frame Generation on** (L9.5), and frame generation works at 0.5 of the screen (L9.2): with frame generation every picture is shown at that size, so the extra pixels at 0.6 were drawn and then shrunk away. Texture filtering is capped at 4x on iPhone (`DM_NVN_ANISO_MAX`).
 
-**Memory and stability**
+**Memory**
 
-- **Memory pressure mode** (L8.1): when the app nears 4.6 GB, or iOS leaves it less than 3 GB, unused graphics memory is given back sooner, so iOS does not start swapping the game out (the cause of stutter late in a long session).
-- **Texture memory is released reliably again** (L8.1): an upstream change made freed texture heaps go only some of the time in this port; it is off by default (`DM_NVN_RES_PLACED_PARENT=1` turns it on).
-- Background shader builds and unused thread stacks give their memory back, upload staging no longer waits on residency commits, and more upstream fixes from nxnative.
+- **3.2 GB less** (L9.1): the shaders are read straight from their files while the phone has the address space for it. The merged engine copied every one into memory on every iPhone.
+- **About 1.2 GB less at start, and area loads without 1–2 s freezes** (L9.3): the startup pipeline list is back to L8's size.
+- **Memory-saving mode follows the room iOS actually leaves the app** (under 3 GB), not a fixed 4.6 GB, and keeps reusable screen buffers while it is on (L9.4). It switched on too early before and made the game slower.
 
-**Since L6** (the L7 line): the newest nxnative engine, the Texture Memory Saver (under 5 GB on iPhone), texture uploads in 48 MB batches, lighter frame generation, Render Scale down to 0.25 (**Ultra Potato Mode 🥔**), the Mac app, **Mods** (import a .zip or folder, each with a switch and an order; [how](docs/playing.md#mods)), and freeze reports in `log.txt`.
+**Stability** (from nxnative): fixes for GPU page faults in Ocarina (memory pool teardown), the Metal 4 mesh-pipeline GPU hang entering Kakariko Graveyard, a broken prewarm row, and steadier pacing after a hitch on 120 Hz screens.
+
+> [!IMPORTANT]
+> **The first start of L10 is slow.** Every shader was translated again, so the phone prepares its pipelines once more. Let it finish; later starts are normal.
+
+**Since L8**: the ocarina by voice with a sensitivity slider and a tester, modded Link always showing, mods from the launcher, the Texture Memory Saver, the Mac app, and freeze reports in `log.txt`.
 
 ## Features
 
@@ -147,8 +144,12 @@ DM_NVN_GPUPROF=every:600
 DM_BOOTPROF=1
 DM_GUEST_FILE=1
 DM_NVN_TEX_MIP_LEVELS=2
-DM_FRAMEGEN_SCALE=0.6
+DM_FRAMEGEN_SCALE=0.5
+DM_NVN_PASS_SPLIT=0
+DM_NVN_ANISO_MAX=4
 ```
+
+Since L9.2: frame generation at 0.5 of the screen, no pass splits, and texture filtering at most 4x, for less GPU work a frame.
 
 ## Install and play
 
@@ -180,10 +181,10 @@ The Mac build compiles its own shaders and makes the pipelines for your Mac's GP
 
 | Setting | Value |
 |---|---|
-| Render Scale | **0.5–0.6** on a Pro iPhone; **0.25 (Ultra Potato Mode 🥔)** if an older phone struggles |
+| Render Scale | **0.5** (the default with Frame Generation on); **0.25 (Ultra Potato Mode 🥔)** if an older phone struggles |
 | Frame Limit | **30 with Frame Generation**, or **60** while the phone is cool |
 | Texture Memory Saver | **On** (the default on iPhone) |
-| Wide view | Your choice: it costs little |
+| Wide view | Your choice: about 18 % more pixels to draw |
 | Performance HUD | Off unless you are measuring |
 
 The iPhone launcher already hides the settings that would make it slower, and uses MetalFX for the game's upscaler. On the Mac, keep **Game's Upscaler** on MetalFX, **Upscaling** on Standard and **Dynamic Resolution** off.
@@ -192,12 +193,12 @@ Start with a cool phone: when iOS reports the phone as hot, it halves the CPU's 
 
 ## Known issues
 
-- In heavy areas the iPhone's GPU is near its limit at 30 fps; with frame generation on, some frames drop there.
-- Long sessions heat the phone, and iOS lowers its clocks.
-- **Being watched:** a member's game froze at a change between areas (L7.4). L8 takes in nxnative's residency fixes in that area; if a freeze happens to you, wait 10 seconds, then send `log.txt`.
-- **With a mod on, the first 20–25 seconds ignore input** on purpose (see Latest), so a modded Link always shows.
-- Very long sessions that visit many areas can still bring the app near 5 GB; L8.1's memory pressure mode is new, and logs of long sessions help tune it.
-- The first area after starting can freeze for up to half a second while its textures load.
+- **After a few minutes of play iOS can move the game onto the phone's slower CPU cores** (thermal state only "fair"). In L9.7 that cost 22–61 dropped frames per 300 in those stretches. L10's CPU work is aimed at it; logs of long sessions help.
+- In one busy area the game makes thousands of new screen buffers every 10 seconds; L9.7 makes about one in five of them cheap, the rest still cost CPU time.
+- Area loads can still pause for 0.4–0.5 s while the game's data comes back from storage.
+- **The first start of L10 is slow** (see Latest).
+- **With a mod on, the first 20–25 seconds ignore input** on purpose, so a modded Link always shows.
+- iPhone 15 Pro and 16 / 16 Pro (8 GB) are still untested by us: they start at Render Scale 0.5, and iOS leaves them less room than a 12 GB phone.
 - If the picture ever stops for 5 seconds, a watchdog writes the game's threads to `log.txt`: send that log.
 
 ## Credits
@@ -210,6 +211,7 @@ Start with a cool phone: when iOS reports the phone as hot, it halves the CPU's 
 - **AmateurWizrd**: mesh stage memory (nxnative PR #2308).
 - **dpadr**: no more write-fault loops on pages the game writes all the time (nxnative PR #3180, in L8).
 - **seedds and the nxnative contributors** of the upstream fixes in L8 (PRs #1696, #2714, #2720, #2868, #2870, #3060, #3065).
+- **seedds and the nxnative contributors** of the two engine updates in L9 and L10, among them **Alexander Gurov** (the per-draw caches and lighter command handling, nxnative PR #3344, with seedds), **Alexander Theißen** (frame pacing on 120 Hz screens and the present path), **babybert** (the prewarm-row and pipeline guard, #3462), **AlphaGolalala** (sparse texture mips), **dationguyen** (Joy-Con pairs) and **dpadr** (the memory census).
 - **Xipzer**: guest thread wakes (nxnative PR #1466).
 - **Pedro Nascimento (lunks)**, **Oliver Ames**, **nanotchec**, **Adrian Smith**, **Romen Adama Caetano Ramírez**, **Travis (travislikestocode)**, **David Lepe**, **uncraftablexd**, **mmkzer0**, **Nimesh Ambepitiya**, **MetaIX**, **TheGoldfish11**, **David Padron-Harris**, **zatteogit**, **tut**, **bettterlabs**, the author of the oot2 branch, and a contributor who signed only as "contributor".
 
