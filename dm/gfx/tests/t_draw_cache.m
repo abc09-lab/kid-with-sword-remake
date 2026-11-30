@@ -401,7 +401,40 @@ static void test_pso_dyn_vbuf_border_udc(uint8_t *pool) {
     CHECK(mtl_wait(mtl_sub_commit(), 5000000000ull), "render cache sub completed");
 }
 
-int main(void) {
+// kid-with-sword-remake L10.1, run as "t_draw_cache wide" in a process of its own (wide2d_on is read once): Wide view's HUD correction (wide2d_fix) still reaches a vertex
+// shader's 2D layout projection through nxnative's fast path (cbuf_slot_u): an arena copy with the x scale times (16:9) / the viewport's aspect, every call; a shader whose
+// blocks are not that projection goes back to the fast path after W2D_CHECKS checks
+static void test_wide_hud(uint8_t *pool) {
+    uint32_t *hud = (uint32_t *)(pool + 0x1000), *plain = (uint32_t *)(pool + 0x2000);
+    memset(hud, 0, 256); memset(plain, 0, 256);
+    hud[0] = 0x3A088889u; hud[16] = 0x3A088889u; hud[32] = 0x45700000u; hud[33] = 0x45070000u;   // 1/1920 (and its flipped copy); 3840.0, 2160.0
+    mtl_sub_begin(); state_reset();
+    S.has_vp = 1; S.vp[0][0] = 0; S.vp[0][1] = 0; S.vp[0][2] = 2352; S.vp[0][3] = 1080;
+    NvShader *sh = [NvShader new]; sh->stage = 0; snprintf(sh->key, sizeof sh->key, "8800000000000020_b");
+    NvShader *sh2 = [NvShader new]; sh2->stage = 0; snprintf(sh2->key, sizeof sh2->key, "8800000000000021_b");
+    nvn_rbind b = {.kind = NVN_RB_CBUF, .reg = 0, .aid = 0};
+    void *mb; uint64_t mo, pool_hud = 0, pool_plain = 0;
+    CHECK(mtl_gpu_addr((uint64_t)(uintptr_t)hud, 256, &mb, &mo, &pool_hud) && mtl_gpu_addr((uint64_t)(uintptr_t)plain, 256, &mb, &mo, &pool_plain), "pool addresses of the two blocks");
+    bind_ubo(0, 0, (uint64_t)(uintptr_t)hud, 256, 0);
+    for (int i = 0; i < 3; i++) {
+        __unsafe_unretained id<MTLBuffer> use = nil; uint64_t g = cbuf_slot_u(sh, 0, &b, pool_gen_cur(), &use);
+        CHECK(g && g != pool_hud && use, "the layout's projection is drawn from a corrected copy, not the pool");
+        const float *m = (const float *)(const void *)((const uint8_t *)use.contents + (g - use.gpuAddress));
+        float want = (float)((1.0f / 1920.0f) * ((1920.0 / 1080.0) / (2352.0 / 1080.0)));
+        CHECK(fabsf(m[0] - want) < 1e-9f && fabsf(m[16] - want) < 1e-9f, "both projections' x scale times (16:9) / the viewport's aspect");
+    }
+    CHECK(sh->w2d == 1 && w2d_slow(sh, 0), "the shader is known to bind the layout's projection and keeps the corrected path");
+    bind_ubo(0, 0, (uint64_t)(uintptr_t)plain, 256, 0);
+    uint64_t last = 0;
+    for (int i = 0; i < W2D_CHECKS + 2; i++) { __unsafe_unretained id<MTLBuffer> use = nil; last = cbuf_slot_u(sh2, 0, &b, pool_gen_cur(), &use); }
+    CHECK(sh2->w2d == 2 && !w2d_slow(sh2, 0), "a shader without it is known after W2D_CHECKS checks");
+    CHECK(last == pool_hud - 0x1000 + 0x2000 || last == pool_plain, "and takes the pool's own block on the fast path");
+    S.vp[0][2] = 1920; { __unsafe_unretained id<MTLBuffer> use = nil; bind_ubo(0, 0, (uint64_t)(uintptr_t)hud, 256, 0); uint64_t g = cbuf_slot_u(sh, 0, &b, pool_gen_cur(), &use);
+        CHECK(g == pool_hud, "a 16:9 viewport draws the layout as the game made it"); }
+    CHECK(mtl_wait(mtl_sub_commit(), 5000000000ull), "wide view sub completed");
+}
+
+int main(int argc, char **argv) {
     @autoreleasepool {
         mtl_init();
         mtl_pc_claim();   // exercise replay-thread fast paths (same thread identity as nq_worker)
@@ -410,13 +443,14 @@ int main(void) {
         CHECK(pool != MAP_FAILED, "allocated guest memory pool");
         if (pool != MAP_FAILED) {
             mtl_pool_add(pool, plen);
-            test_cbsize_and_arg_patch(pool);
-            test_pso_dyn_vbuf_border_udc(pool);
+            if (argc > 1 && !strcmp(argv[1], "wide")) test_wide_hud(pool);
+            else { test_cbsize_and_arg_patch(pool);
+            test_pso_dyn_vbuf_border_udc(pool); }
             mtl_drain();
             mtl_pool_del(pool);
             munmap(pool, plen);
         }
-        printf("t_draw_cache: %d checks, %d failed\n", checks, failed);
+        printf("t_draw_cache%s: %d checks, %d failed\n", argc > 1 ? " wide" : "", checks, failed);
         return failed ? 1 : 0;
     }
 }
