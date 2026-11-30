@@ -32,9 +32,15 @@
 > [!NOTE]
 > **Not an emulator.** The game's own code runs directly on the Apple chip, with its graphics rebuilt on Metal. Nothing from the game is in this repository or in any release: you build the app yourself from your own copy of the game. Not affiliated with Nintendo.
 
-## Latest: L10.3
+## Latest: L10.4
 
-L10.3 cuts the CPU work of every draw by about a quarter. L10.1 fixed Wide View's HUD and made new screen buffers nearly free. L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
+L10.4 shows the version in the launcher and makes texture lookups cheaper. L10.3 cut the CPU work of every draw by about a quarter, and L10.1 fixed Wide View's HUD and made new screen buffers nearly free. L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
+
+**L10.4: the version in the launcher, cheaper texture lookups**
+
+- **The launcher shows which version you run**, under the title (for example `Version L10.4 · 2f1e4cc`). The same line opens `log.txt`, so send it with any report.
+- **Cheaper texture lookups.** A profiling build found that the 8-12 % of texture lookups that took the slow path cost about 90 % of the textures' time: every write the engine made to game memory, anywhere, sent the textures loaded from game memory through a full check again. They are now checked again only when their own memory is written. A normal run measured the same speed as L10.3 (about 5.2 ms of replay CPU a frame at full speed), so the gain is small in play; the next update looks for what still sends textures down the slow path.
+- **No false freeze reports after leaving the app for a moment.** The freeze watchdog no longer counts the pause while the app is out of focus (Control Center, the app switcher) as a stall.
 
 **L10.3: less CPU work per draw**
 
