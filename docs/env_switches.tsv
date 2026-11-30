@@ -138,6 +138,7 @@ DM_LANG	player	Game language as a language code (default `en-US`; the iOS app se
 DM_LAUNCHER	switch	`0` skips the iOS settings screen or the Mac settings window and starts the game at once, with the saved choices (on the Mac also `--no-launcher`)
 DM_LAUNCHER_BG	path	build_ipa.sh: a picture packed as the iOS launcher's background (`dm/launcher_background.jpg`, at most 2400 px), for a player's own build; a picture chosen in the launcher's Look tab wins; without either the launcher draws its forest (LauncherHome.swift)
 DM_LAUNCHER_TITLE	switch	build_ipa.sh: the iOS launcher's title (`dm/launcher_title.txt`) in place of the app's name, which stays as it is
+DM_LAUNCHER_VERSION	switch	build_ipa.sh / pack_app.py: the version the launcher shows under its title and the log's build line names (`DMVersion` in Info.plist; kid-with-sword-remake); unset: the newest release tag before HEAD (`l10.3` → `L10.3`), with a `+` past it or with uncommitted changes
 DM_LAUNCH_PARAM	path	File whose bytes `oe::TryPopLaunchParameter` returns once; `oe::ExecuteProgram` sets it for the program it starts; a relaunch removes it
 DM_LINK_30HZ	switch	`1` puts the display link at 30 Hz at a 30 fps target (frame generation off), `0` at 60 Hz with each frame held two ticks; unset, the window and screen decide (`link_30hz`: 30 Hz on iOS). On an iPhone 18 Pro the 60 Hz link did not lower the GPU time (L6.5, logs 51-52)
 DM_LINK_VTICK	switch	`0` keeps the system's display-link rate on 144 or 165 Hz Mac screens; by default the link counts only the refreshes nearest a steady 1/60 s clock

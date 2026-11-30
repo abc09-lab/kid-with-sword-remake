@@ -143,6 +143,19 @@ def source_commit():   # DMCommit: the checkout that packed the app (scripts/bug
     return head + ('+dirty' if dirty else '') if head else None
 
 
+def launcher_version(commit):   # DMVersion (kid-with-sword-remake): DM_LAUNCHER_VERSION, else the newest release tag before HEAD (l10.3 -> L10.3), + past it or dirty (as build_ipa.sh)
+    v = os.environ.get('DM_LAUNCHER_VERSION', '').strip()
+    if v: return v
+    repo = HERE.parent.parent
+    try:
+        tag = subprocess.run(['git', '-C', repo, 'describe', '--tags', '--abbrev=0', '--match', 'l[0-9]*'], capture_output=True, text=True, check=True).stdout.strip()
+        head = subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+        at = subprocess.run(['git', '-C', repo, 'rev-parse', tag + '^{commit}'], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError): return None
+    if not tag: return None
+    return 'L' + tag[1:] + ('' if head == at and commit and not commit.endswith('+dirty') else '+')
+
+
 def strip_detritus(app):   # the "._name" files a copy from or onto an exFAT volume leaves in the bundle: codesign reads each one as a code object and refuses the bundle ("code object is not signed at all")
     for parent, _, files in os.walk(app):
         for n in files:
@@ -584,6 +597,8 @@ def pack(a):
     if nso_syms.audio_input_capable(mods + [module for program in programs for module in program[4]]):
         info['NSMicrophoneUsageDescription'] = f'{a.name} uses the microphone for in-game audio input.'
     if commit: info['DMCommit'] = commit
+    version = launcher_version(commit)
+    if version: info['DMVersion'] = version
     if msl_dst.name.startswith('b-'): info['DMChain'] = msl_dst.name[2:]   # the library chain the app carries (a Vulkan or GL game's vk / gl has none)
     (c / 'Info.plist').write_bytes(plistlib.dumps(info))
     (c / 'PkgInfo').write_text('APPL????')

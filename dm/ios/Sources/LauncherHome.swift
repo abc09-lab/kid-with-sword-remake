@@ -99,6 +99,19 @@ enum LauncherBackgroundStore {
     }
     static func remove() { if let u = imported { try? FileManager.default.removeItem(at: u) } }
     // The title over the picture: dm/launcher_title.txt (build_ipa.sh DM_LAUNCHER_TITLE), else the app's name
+    // kid-with-sword-remake L10.4: the release and source the app was built from, under the title, so a player can say which version they run: DMVersion (build_ipa.sh /
+    // pack_app.py: DM_LAUNCHER_VERSION, else the newest release tag, + past it) and the first 7 of DMCommit (* with uncommitted changes); nil when the packer stamped neither
+    static func version() -> String? {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let v = (info["DMVersion"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let c = (info["DMCommit"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(7)) + ($0.hasSuffix("+dirty") ? "*" : "") }
+        switch (v, c) {
+        case let (v?, c?): return "Version \(v) · \(c)"
+        case let (v?, nil): return "Version \(v)"
+        case let (nil, c?): return "Build \(c)"
+        default: return nil
+        }
+    }
     static func title() -> String {
         if let u = packedDir?.appendingPathComponent("launcher_title.txt"), let t = try? String(contentsOf: u, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
         return (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "Game"

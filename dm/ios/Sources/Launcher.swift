@@ -159,6 +159,10 @@ private struct LauncherView: View {
             Text("Continue Your Journey").font(.footnote).foregroundStyle(LauncherTheme.soft)
             Text(LauncherBackgroundStore.title()).font(.system(size: 28, weight: .bold)).foregroundStyle(LauncherTheme.text)
                 .shadow(color: .black.opacity(0.5), radius: 8, y: 2).lineLimit(1).minimumScaleFactor(0.6)
+            if let v = LauncherBackgroundStore.version() {   // which build this is (L10.4)
+                Text(v).font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(LauncherTheme.paleGold).lineLimit(1)
+                    .accessibilityLabel(v.replacingOccurrences(of: " · ", with: ", build "))
+            }
             Text(([statusLine] + (mods.enabledCount > 0 ? ["\(mods.enabledCount) Mod\(mods.enabledCount == 1 ? "" : "s") On"] : [])).filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.footnote).foregroundStyle(LauncherTheme.soft).lineLimit(1)
             if let w = launcherMemoryWarning(room: UInt64(memory)) {

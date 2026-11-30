@@ -353,12 +353,14 @@ class BuildStampTests(unittest.TestCase):
             (work / 'Gen').mkdir(parents=True)
             plist = work / 'Gen/Info.plist'
 
-            def run_stamp(initial, msldir='b-fixture123456', metal_capture=None):
+            def run_stamp(initial, msldir='b-fixture123456', metal_capture=None, version=None):
                 plist.write_bytes(plistlib.dumps(initial))
                 env = {k: v for k, v in os.environ.items() if not k.startswith('DM_')}
                 env.update(DM=str(dm), MSLDIR=msldir)
                 if metal_capture is not None:
                     env['DM_METAL_CAPTURE'] = metal_capture
+                if version is not None:
+                    env['DM_LAUNCHER_VERSION'] = version
                 return subprocess.run(['/bin/bash', '-c', preamble + stamp], cwd=work, env=env, capture_output=True, text=True)
 
             cases = [
@@ -377,6 +379,15 @@ class BuildStampTests(unittest.TestCase):
                     self.assertEqual(stamped['DMChain'], 'fixture123456')
                     self.assertIsInstance(stamped['DMChain'], str)
                     self.assertIs(stamped['MetalCaptureEnabled'], True)
+                    self.assertNotIn('DMVersion', stamped)   # no release tag yet: no version
+
+            # kid-with-sword-remake L10.4: DMVersion from the newest release tag (l1.2 -> L1.2), + past it, DM_LAUNCHER_VERSION over both
+            subprocess.run(['git', 'tag', 'l1.2'], cwd=repo, check=True, capture_output=True)
+            self.assertEqual(run_stamp({}).returncode, 0); self.assertEqual(plistlib.loads(plist.read_bytes())['DMVersion'], 'L1.2')
+            (dm / 'next.txt').write_text('next\n'); subprocess.run(['git', 'add', '.'], cwd=repo, check=True); subprocess.run(['git', 'commit', '-q', '-m', 'next'], cwd=repo, check=True)
+            commit = subprocess.run(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(run_stamp({}).returncode, 0); self.assertEqual(plistlib.loads(plist.read_bytes())['DMVersion'], 'L1.2+')
+            self.assertEqual(run_stamp({}, version='L1.3').returncode, 0); self.assertEqual(plistlib.loads(plist.read_bytes())['DMVersion'], 'L1.3')
 
             # Dirty tracked checkout appends +dirty; non-NVN shaders and unset DM_METAL_CAPTURE leave those keys untouched.
             tracked.write_text('dirty\n')

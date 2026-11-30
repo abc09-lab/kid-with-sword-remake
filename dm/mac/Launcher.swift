@@ -181,6 +181,9 @@ struct LauncherView: View {
             Text("Continue Your Journey").font(.callout).foregroundStyle(LauncherTheme.soft)
             Text(LauncherBackgroundStore.title()).font(.system(size: 40, weight: .bold)).foregroundStyle(LauncherTheme.text)
                 .shadow(color: .black.opacity(0.5), radius: 10, y: 2).lineLimit(1).minimumScaleFactor(0.6)
+            if let v = LauncherBackgroundStore.version() {   // which build this is (L10.4)
+                Text(v).font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(LauncherTheme.paleGold).lineLimit(1)
+            }
             Text(statusLine).font(.callout).foregroundStyle(LauncherTheme.soft).lineLimit(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
