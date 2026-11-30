@@ -32,16 +32,17 @@
 > [!NOTE]
 > **Not an emulator.** The game's own code runs directly on the Apple chip, with its graphics rebuilt on Metal. Nothing from the game is in this repository or in any release: you build the app yourself from your own copy of the game. Not affiliated with Nintendo.
 
-## Latest: L10
+## Latest: L10.1
 
-L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
+L10.1 fixes Wide View's HUD and makes new screen buffers nearly free. L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
 
 **Smoother play**
 
 - **Far fewer dropped frames.** In normal play L9.7 dropped about 85 % fewer frames than L8 on an iPhone 18 Pro (a median of 1.5 per 300 frames against 10).
 - **Less CPU work every frame** (L10): nxnative's per-draw caches and lighter command handling (PR #3344), so the game keeps up when iOS slows the phone's CPU after a few minutes of play. Not measured on a phone yet.
 - **Lighter shaders on the GPU** (L10, nxnative): the iPhone GPU's hidden-surface removal works again for shaders that read the game's texture tables, and reads of the game's memory are faster.
-- **New screen buffers cleared for free** (L9.7): the drawing pass that first uses one clears it, instead of a separate copy. In the game's busiest area: 1 dropped frame per 300 instead of 11–27.
+- **New screen buffers nearly free** (L9.7, L10.1): the drawing pass that first uses one clears it, and the rest are cleared inside the frame's own GPU work instead of a separate upload. In the game's busiest area the cost went from 7.5 ms of CPU a frame to 0.2 ms, and dropped frames there from 58 to 1–2 per 300.
+- **Wide View's HUD is no longer stretched** (L10.1): L10's faster per-draw path had skipped the HUD's correction.
 - **Render Scale starts at 0.5 with Frame Generation on** (L9.5), and frame generation works at 0.5 of the screen (L9.2): with frame generation every picture is shown at that size, so the extra pixels at 0.6 were drawn and then shrunk away. Texture filtering is capped at 4x on iPhone (`DM_NVN_ANISO_MAX`).
 
 **Memory**
@@ -193,9 +194,8 @@ Start with a cool phone: when iOS reports the phone as hot, it halves the CPU's 
 
 ## Known issues
 
-- **After a few minutes of play iOS can move the game onto the phone's slower CPU cores** (thermal state only "fair"). In L9.7 that cost 22–61 dropped frames per 300 in those stretches. L10's CPU work is aimed at it; logs of long sessions help.
-- In one busy area the game makes thousands of new screen buffers every 10 seconds; L9.7 makes about one in five of them cheap, the rest still cost CPU time.
-- Area loads can still pause for 0.4–0.5 s while the game's data comes back from storage.
+- **After a couple of minutes, sooner on a phone that is already warm, iOS can cut the CPU to about 1.5 GHz** even at the "fair" heat level; frames then drop (84–110 per 300 in an L10.1 run). Start from a cool phone; less CPU work per frame is the next target.
+- Area loads can still pause for about 0.2–0.4 s while the game's data comes back from storage.
 - **The first start of L10 is slow** (see Latest).
 - **With a mod on, the first 20–25 seconds ignore input** on purpose, so a modded Link always shows.
 - iPhone 15 Pro and 16 / 16 Pro (8 GB) are still untested by us: they start at Render Scale 0.5, and iOS leaves them less room than a 12 GB phone.
