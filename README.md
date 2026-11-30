@@ -32,14 +32,22 @@
 > [!NOTE]
 > **Not an emulator.** The game's own code runs directly on the Apple chip, with its graphics rebuilt on Metal. Nothing from the game is in this repository or in any release: you build the app yourself from your own copy of the game. Not affiliated with Nintendo.
 
-## Latest: L10.1
+## Latest: L10.3
 
-L10.1 fixes Wide View's HUD and makes new screen buffers nearly free. L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
+L10.3 cuts the CPU work of every draw by about a quarter. L10.1 fixed Wide View's HUD and made new screen buffers nearly free. L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
 
-**Smoother play**
+**L10.3: less CPU work per draw**
+
+- **About 25 % fewer CPU instructions per draw** in steady play on an iPhone 18 Pro: 32,000–34,000, against 41,500–47,000 in L10.1. Setting up each draw's data costs about 0.8–0.9 µs, against about 1 µs or more.
+- **Why it was slow:** the game constantly writes a few memory pages that sit beside texture data (an OS lock). Since L8, any such page made two engine caches throw away their saved results on every single draw: each draw's prepared data (none of it was ever reused), and every texture lookup. Both now notice only real writes, and textures on those pages are still checked every time.
+- **Saved draw data survives shader program changes** and the engine's own new program combinations. The phone measurement showed little gain from this part, because nearly every program change comes with new textures anyway.
+- **Frames hold better when iOS slows the CPU part way** (about 2.6–2.9 GHz): 35–39 ms at the 95th percentile. At the lowest clock (about 1.5 GHz) frames still drop.
+- **New switch:** `DM_NVN_ARGS_KEEP=0` goes back to ending the saved draw data at every program change.
+
+**Smoother play** (L9–L10.1)
 
 - **Far fewer dropped frames.** In normal play L9.7 dropped about 85 % fewer frames than L8 on an iPhone 18 Pro (a median of 1.5 per 300 frames against 10).
-- **Less CPU work every frame** (L10): nxnative's per-draw caches and lighter command handling (PR #3344), so the game keeps up when iOS slows the phone's CPU after a few minutes of play. Not measured on a phone yet.
+- **Less CPU work every frame** (L10): nxnative's per-draw caches and lighter command handling (PR #3344). L10.3 makes those caches work in this game.
 - **Lighter shaders on the GPU** (L10, nxnative): the iPhone GPU's hidden-surface removal works again for shaders that read the game's texture tables, and reads of the game's memory are faster.
 - **New screen buffers nearly free** (L9.7, L10.1): the drawing pass that first uses one clears it, and the rest are cleared inside the frame's own GPU work instead of a separate upload. In the game's busiest area the cost went from 7.5 ms of CPU a frame to 0.2 ms, and dropped frames there from 58 to 1–2 per 300.
 - **Wide View's HUD is no longer stretched** (L10.1): L10's faster per-draw path had skipped the HUD's correction.
@@ -194,7 +202,7 @@ Start with a cool phone: when iOS reports the phone as hot, it halves the CPU's 
 
 ## Known issues
 
-- **After a couple of minutes, sooner on a phone that is already warm, iOS can cut the CPU to about 1.5 GHz** even at the "fair" heat level; frames then drop (84–110 per 300 in an L10.1 run). Start from a cool phone; less CPU work per frame is the next target.
+- **After a couple of minutes, sooner on a phone that is already warm, iOS can cut the CPU to about 1.5 GHz** even at the "fair" heat level. Frames then drop: at that clock the engine's draw work still takes about 21–23 ms a frame (L10.3). Start from a cool phone. Bigger cuts to the per-draw work are the next target.
 - Area loads can still pause for about 0.2–0.4 s while the game's data comes back from storage.
 - **The first start of L10 is slow** (see Latest).
 - **With a mod on, the first 20–25 seconds ignore input** on purpose, so a modded Link always shows.
