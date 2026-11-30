@@ -132,6 +132,28 @@ static void test_cbsize_and_arg_patch(uint8_t *pool) {
     bind_ubo(2, 1, (uint64_t)(uintptr_t)u1a, 768, 0);
     CHECK(encode_args((id<MTLCommandEncoder>)ce, sh, 2, 0), "dirty UBO slot 1 size patched");
     CHECK(g_stat_args_patch == patch0 + 3 && g_cbsc[2].gpu != cbs_gpu_before, "size change refreshed cbsize slot during patch");
+    // kid-with-sword-remake L10.3: a guest page left writable for a game write (write-pending, as Ocarina of Time's OS lock page always is) does not end every block: the write
+    // that made it so does once (it faulted), looks after it do not (nvn_dirty_now moved at each of them, and 0 blocks were reused on the phone)
+    {
+        size_t pgsz = (size_t)getpagesize();
+        volatile uint8_t *gp = mmap(NULL, 2 * pgsz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        CHECK(gp != MAP_FAILED, "mapped a tracked guest page");
+        if (gp != MAP_FAILED) {
+            nvn_dirty_add_range((const void *)gp, 2 * pgsz); nvn_dirty_protect((const void *)gp, pgsz); gp[0] = 1;   // faults: write-pending for this frame and the next
+            nvn_dirty_protect((const void *)gp, pgsz);   // a reader's protection in the same frame leaves it writable, counted as written at every look (GEN_HOT)
+            uint64_t a = nvn_dirty_now(), b = nvn_dirty_now();
+            CHECK(b > a, "a page is write-pending (the clock moves at each look)");
+            CHECK(encode_args((id<MTLCommandEncoder>)ce, sh, 2, 0), "encode after the faulting write");
+            uint64_t r0 = g_stat_args_reuse;
+            CHECK(encode_args((id<MTLCommandEncoder>)ce, sh, 2, 0) && encode_args((id<MTLCommandEncoder>)ce, sh, 2, 0), "two more encodes with nothing changed");
+            CHECK(g_stat_args_reuse == r0 + 2, "both reused the block while the page stays write-pending");
+            gp[1] = 2; uint64_t r1 = g_stat_args_reuse;   // no fault: seen once a frame, not here
+            CHECK(encode_args((id<MTLCommandEncoder>)ce, sh, 2, 0) && g_stat_args_reuse == r1 + 1, "a write to the write-pending page does not end it within the pass");
+            nvn_dirty_touch(); uint64_t r2 = g_stat_args_reuse;
+            CHECK(encode_args((id<MTLCommandEncoder>)ce, sh, 2, 0) && g_stat_args_reuse == r2, "a seen write (a touch) still ends it");
+            nvn_dirty_remove_range((const void *)gp); munmap((void *)gp, 2 * pgsz);
+        }
+    }
     enc_c_pso(ce, pso);
     enc_c_dispatch(ce, MTLSizeMake(1, 1, 1), MTLSizeMake(1, 1, 1));
     enc_c_end(ce);
@@ -426,16 +448,31 @@ static void test_wide_hud(uint8_t *pool) {
     CHECK(sh->w2d == 1 && w2d_slow(sh, 0), "the shader is known to bind the layout's projection and keeps the corrected path");
     bind_ubo(0, 0, (uint64_t)(uintptr_t)plain, 256, 0);
     uint64_t last = 0;
-    for (int i = 0; i < W2D_CHECKS + 2; i++) { __unsafe_unretained id<MTLBuffer> use = nil; last = cbuf_slot_u(sh2, 0, &b, pool_gen_cur(), &use); }
-    CHECK(sh2->w2d == 2 && !w2d_slow(sh2, 0), "a shader without it is known after W2D_CHECKS checks");
+    // L10.3: one argument encode of a shader not known yet is cbuf_slot_u on its slots, then w2d_note_encode (encode_args_patch_cb / encode_args_full)
+    for (int i = 0; i < W2D_CHECKS + 2; i++) { __unsafe_unretained id<MTLBuffer> use = nil; last = cbuf_slot_u(sh2, 0, &b, pool_gen_cur(), &use); w2d_note_encode(sh2); }
+    CHECK(sh2->w2d == 2 && !w2d_slow(sh2, 0), "a shader without it is known after W2D_CHECKS encodes");
     CHECK(last == pool_hud - 0x1000 + 0x2000 || last == pool_plain, "and takes the pool's own block on the fast path");
     S.vp[0][2] = 1920; { __unsafe_unretained id<MTLBuffer> use = nil; bind_ubo(0, 0, (uint64_t)(uintptr_t)hud, 256, 0); uint64_t g = cbuf_slot_u(sh, 0, &b, pool_gen_cur(), &use);
         CHECK(g == pool_hud, "a 16:9 viewport draws the layout as the game made it"); }
+    // L10.3: a shader not known yet encodes again only its slots large enough to be the projection (144 bytes or more); its small blocks keep the per-slot reuse,
+    // and every encode counts towards knowing it, so one with small blocks alone is known after W2D_CHECKS encodes (L10.1 counted large blocks only: never)
+    NvShader *sh3 = [NvShader new]; sh3->stage = 0; snprintf(sh3->key, sizeof sh3->key, "8800000000000022_b");
+    bind_ubo(0, 0, (uint64_t)(uintptr_t)hud, 256, 0); bind_ubo(0, 1, (uint64_t)(uintptr_t)plain, 64, 0); bind_ubo(0, 2, (uint64_t)(uintptr_t)plain, 143, 0);
+    CHECK(w2d_force_mask(sh3, 0, 0x7u) == 0x1u, "only the 256-byte slot is encoded again; the 64- and 143-byte slots keep their reuse");
+    CHECK(w2d_force_mask(sh3, 0, 0x6u) == 0, "a shader with small blocks alone forces no slot");
+    for (int i = 0; i < W2D_CHECKS - 1; i++) w2d_note_encode(sh3);
+    CHECK(sh3->w2d == 0 && w2d_slow(sh3, 0), "still checked before W2D_CHECKS encodes");
+    w2d_note_encode(sh3);
+    CHECK(sh3->w2d == 2 && !w2d_slow(sh3, 0), "known not to bind it after W2D_CHECKS encodes without a large block");
+    sh->w2d_n = 0; for (int i = 0; i < W2D_CHECKS + 2; i++) w2d_note_encode(sh);
+    CHECK(sh->w2d == 1 && w2d_slow(sh, 0), "a shader known to bind it is never moved off the corrected path by encodes");
     CHECK(mtl_wait(mtl_sub_commit(), 5000000000ull), "wide view sub completed");
 }
 
+void crash_install(void);   // host crash.c: the fault handler that takes the dirty tracker's write faults (L10.3's write-pending check)
 int main(int argc, char **argv) {
     @autoreleasepool {
+        crash_install();
         mtl_init();
         mtl_pc_claim();   // exercise replay-thread fast paths (same thread identity as nq_worker)
         size_t plen = 65536;
