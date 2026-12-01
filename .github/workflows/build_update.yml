@@ -3,21 +3,22 @@ name: Build Latest Kid With Sword IPA
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/20 * * * *'
+    - cron: '0 */2 * * *'
 
 jobs:
   build-ios:
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - name: 1. 拉取 cheemu21 最新源碼（含虛擬按鍵與 MetalFX）
+      - name: 1. 拉取 cheemu21 最新源碼
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: 2. 安裝必要工具
+      - name: 2. 安裝必要工具與 Python 套件
         run: |
-          brew install cmake ninja p7zip
+          brew install cmake ninja p7zip xcodegen zstd glslang
+          pip3 install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd || pip3 install lz4 "capstone>=5,<6" fonttools nsz zbic
 
       - name: 3. 下載並解壓遊戲執行碼 (exefs)
         env:
@@ -27,38 +28,18 @@ jobs:
           curl -L "$URL" -o exefs_only.zip
           7z x exefs_only.zip -p"$PASS" -o./
           rm -f exefs_only.zip
-          ls -la game_input/exefs
+          mkdir -p dump_dir/updates/131072/exefs dump_dir/updates/131072/romfs
+          cp -r game_input/exefs/* dump_dir/updates/131072/exefs/
+          python3 scripts/pack_dump.py dump_dir --version 131072
 
-      - name: 4. 雲端 Mac 編譯新版 DmiOS（跳過 3GB 著色器編譯）
+      - name: 4. 雲端 Mac 編譯新版 IPA（跳過 3GB 著色器編譯）
         run: |
-          if [ -f "./build_ios.sh" ]; then
-            chmod +x ./build_ios.sh
-            ./build_ios.sh --exefs ./game_input/exefs --skip-shaders --skip-romfs
-          elif [ -f "./scripts/build_ios.sh" ]; then
-            chmod +x ./scripts/build_ios.sh
-            ./scripts/build_ios.sh --exefs ./game_input/exefs --skip-shaders --skip-romfs
-          else
-            mkdir -p build && cd build
-            cmake .. -G Ninja \
-              -DCMAKE_SYSTEM_NAME=iOS \
-              -DCMAKE_OSX_ARCHITECTURES=arm64 \
-              -DCMAKE_BUILD_TYPE=Release \
-              -DGAME_EXEFS_PATH=../game_input/exefs \
-              -DBUILD_SHADERS=OFF \
-              -DBUILD_ROMFS=OFF
-            ninja
-          fi
+          python3 scripts/build_ipa_from_nsp.py dump_dir \
+            --romfs separate \
+            --gpu none \
+            -o OoT_Cheemu21_Latest.ipa
 
-      - name: 5. 打包成 Slim IPA
-        run: |
-          mkdir -p Payload
-          APP_DIR=$(find . -maxdepth 4 -name "*.app" -type d | head -n 1)
-          echo "打包路徑: $APP_DIR"
-          cp -r "$APP_DIR" Payload/
-          find Payload -name "*.img" -delete
-          zip -r OoT_Cheemu21_Latest.ipa Payload
-
-      - name: 6. 輸出新版 IPA
+      - name: 5. 輸出新版 IPA
         uses: actions/upload-artifact@v4
         with:
           name: OoT_Cheemu21_Latest
