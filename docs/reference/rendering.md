@@ -1997,7 +1997,7 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Symptom:** Indexed sprite draws alternate with small buffer copies. A pass dump shows hundreds of one-draw passes on the same attachments, and GPU time increases sharply with resolution.
 - **Cause:** The first NVN buffer-to-buffer copy after a draw ended the Metal render pass to open a copy encoder. Uploading the next draw's vertices and indices forced the preceding draw to store its color and depth attachments, then the next draw loaded them again.
 - **Fix:** The shared NVN renderer can bind a direct indexed triangle draw to the upload sources and issue the original copies in order when the pass ends. It checks the actual index and vertex ranges and the shader's other resource reads. A partial overwrite, an unresolved dependency, a sparse mapping, or a consumer that needs the destination in memory takes the ordered copy path. The batch also ends before a source can be overwritten. The Metal regression `t_draw_upload` checks pixels from distinct uploads in one pass, final buffer contents, and copy dependencies.
-- **Found on:** [Graveyard Keeper](../../dm/games/0100B6800B5C8000/README.md#frame-rate).
+- **Found on:** Graveyard Keeper (upstream nxnative; its game note is not in this fork).
 
 ### Inline uniform updates inside a render pass
 
