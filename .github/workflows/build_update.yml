@@ -5,7 +5,8 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: 1. 拉取 cheemu21 最新源碼（含虛擬按鍵與 MetalFX）
         uses: actions/checkout@v4
