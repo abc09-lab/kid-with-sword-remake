@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: 1. 拉取 cheemu21 最新源碼（含虛擬按鍵與 MetalFX）
