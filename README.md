@@ -32,9 +32,16 @@
 > [!NOTE]
 > **Not an emulator.** The game's own code runs directly on the Apple chip, with its graphics rebuilt on Metal. Nothing from the game is in this repository or in any release: you build the app yourself from your own copy of the game. Not affiliated with Nintendo.
 
-## Latest: L10.4
+## Latest: L10.5
 
-L10.4 shows the version in the launcher and makes texture lookups cheaper. L10.3 cut the CPU work of every draw by about a quarter, and L10.1 fixed Wide View's HUD and made new screen buffers nearly free. L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
+L10.5 fixes a crash after a few minutes of heavy play and makes texture lookups cheaper again. L10.4 shows the version in the launcher, L10.3 cut the CPU work of every draw by about a quarter, and L10.1 fixed Wide View's HUD and made new screen buffers nearly free. L9 and L10 are about **performance and memory on iPhone**, with two full updates to the newest nxnative engine. Every release is source code only. See [Releases](https://github.com/cheemu21/kid-with-sword-remake/releases) for older builds.
+
+**L10.5: no more crash after a few minutes, fewer slow texture lookups**
+
+- **Fixed: a crash after 4-5 minutes of heavy play.** The game ran out of its 8 GB address area: its own memory allocator found no free spot for a new block and went on with an empty one. The game now gets a 12 GB address area when the phone has room for it, and the old 8 GB otherwise. A test run played 7.6 minutes past the old crash point without a crash. This is address space, not memory: the game's memory use is unchanged (about 5.2 GB).
+- **About 70 % fewer slow texture lookups** and about **11 % fewer CPU instructions per draw** in a profiling build on an iPhone 18 Pro. Two causes: the engine's list of texture changes was too short for this game, so it overflowed and sent every texture down the slow path; and a write to one memory pool made textures in every other pool look changed.
+- **From nxnative:** fewer render passes, no spurious texture re-uploads, and memory changes tracked across neighbouring pools.
+- **Still open:** frames drop when iOS slows the game down. A log from an M5 iPad shows iPadOS moving almost all of the game's work to the slow efficiency cores while the device was cool (thermal state 0). L10.6 looks into why.
 
 **L10.4: the version in the launcher, cheaper texture lookups**
 

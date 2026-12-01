@@ -4,6 +4,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 
 ## Host registration tables
 
+### An 8 GB alias region fills after a few minutes of Ocarina of Time
+
+- **Symptom:** after 4-5 minutes of play on an iPhone, `[RED] BufferInitialize: pool has no storage (pool 0x0 …)` and a crash in `h_nvnMemoryPoolGetFlags` (`addr=0x4`). Just before it the `[mem]` lines read `alias region mapped up to +7.75 GB (alias region 8.00 GB)` with about 6.25 GB mapped; the host logs no refused map.
+- **Cause:** the game's own allocator found no hole for a new region in the 8 GB alias region (its high-water mark at +7.75 GB) and handed back a null memory pool, which the game then used. It is address space: the 9 GB application pool still bounds what is mapped. See [An alias high-water mark near the top is not exhaustion](#an-alias-high-water-mark-near-the-top-is-not-exhaustion) for when a high mark is harmless: here it was not, twice at the same level.
+- **Fix:** a profile key, `mem_alias_room`: on iOS, `hle_svc.c` (`mem_init_once`) first reserves the block with that larger alias region and keeps it only if the task map's largest free gap afterwards still holds 8 GB (the room the shader libraries need to stay borrowed from their files, `nvn_mtl.m` `lib_room`); otherwise the profile's `mem_alias`, as before. `DM_ALIAS_SIZE` still wins. The log says which (`[mem] alias region … GB (profile mem_alias_room …)`).
+- **Check:** `t_svc_memory` and the profile tests (profiles without the key keep `mem_alias`); on the phone, the `[mem] alias region` start line and play past the +7.75 GB mark.
+- **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) (kid-with-sword-remake L10.5: 12 GB where there is room; crashes in L10.3 and L10.5-prof2 on an iPhone 18 Pro). Resolved on the phone: L10.5-prof4 took 12 GB and played 7.6 minutes past the old mark (high-water mark +7.50 GB) without a crash.
+
 ### Registration section layout under ASan
 
 - **Symptom:** a sanitizer build reports `global-buffer-overflow` in `t_time.c`'s `section_fn`, immediately after `hle_lib_memcpy`; other linker-collected registration tables can fail the same way.
