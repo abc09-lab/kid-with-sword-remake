@@ -30,6 +30,9 @@ zip_store	.zs:.bwav:.webm:.metallib
 # the Mac, with its 64 GB, plays it. The block grows by the same 4 GB: 256 MB + 8 GB alias + 256 MB stack + 8 GB heap. It is address space: the 9 GB pool still bounds what is mapped
 mem_reserve	0x420000000
 mem_alias	0x200000000
+# kid-with-sword-remake L10.5: 12 GB where the iPhone's task map has room (hle_svc.c mem_init_once keeps it only with 8 GB of address space still free, else mem_alias). L10.3 and
+# L10.5-prof2 crashed after 4-5 minutes with the 8 GB region at +7.75 GB (6.25 GB mapped): a null pool from the game's own allocator (BufferInitialize), no host refusal. Address space only
+mem_alias_room	0x300000000
 # kid-with-sword-remake L6.1: no application-pool check on the guest's maps. At the Master Sword (an iPhone log of the white screen, L-series before L3): the game holds its
 # 6.2 GB heap, asks MapPhysicalMemory for 38 MB more as the cutscene starts, and is refused ("2.73 GB mapped, the application pool is full"); the SDK frees cached pages and
 # retries, the cutscene's AV1 decoder never opens, and the fade-in stays white for good. Without the check the map is made (with the 8 GB alias region above to hold it); the

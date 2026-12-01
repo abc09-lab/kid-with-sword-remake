@@ -50,6 +50,9 @@ __attribute__((weak)) void dm_log(const char *fmt, ...) {
 // The alias region this run gets: on the Mac, at least the console's alias region (64 GB for Switch 1, 128 GB for Switch 2 when ounce is set);
 // on an iPhone, the profile's mem_alias; or DM_ALIAS_SIZE when set.
 // Shared by mem_init_once (hle_svc.c, with ounce = dm_sdk_ounce() after sdk loads) and the Mac loader's undo_alias_cuts (loader.c, which runs before sdk loads and compares against DM_SWITCH_ALIAS).
+#ifndef DM_GAME_MEM_ALIAS_ROOM
+#define DM_GAME_MEM_ALIAS_ROOM 0ull   // profiles generated before mem_alias_room (kid-with-sword-remake L10.5), test fixtures
+#endif
 static inline size_t dm_alias_size_for(int ounce) {
     size_t pg = (size_t)getpagesize();
 #if TARGET_OS_IPHONE

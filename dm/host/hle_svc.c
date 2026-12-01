@@ -314,6 +314,24 @@ static void guest_file_init(void) {
 
 static void *alias_windows_thread(void *arg);
 static void *regions_thread(void *arg);
+// kid-with-sword-remake L10.5: the largest free gap in this task's address map (nvn_mtl.m arch_vm_room's walk), 0 when it cannot be read
+static uint64_t vm_largest_gap(void) {
+    task_vm_info_data_t vi; mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vi, &count) != KERN_SUCCESS || count < TASK_VM_INFO_REV2_COUNT || vi.max_address <= vi.min_address) return 0;
+    uint64_t prev = vi.min_address, hi = vi.max_address, largest = 0; vm_address_t a = (vm_address_t)prev; vm_size_t size;
+    while ((uint64_t)a < hi) {
+        natural_t depth = 0; vm_region_submap_info_data_64_t info; count = VM_REGION_SUBMAP_INFO_COUNT_64;
+        kern_return_t kr = vm_region_recurse_64(mach_task_self(), &a, &size, &depth, (vm_region_recurse_info_t)&info, &count);
+        if (kr == KERN_INVALID_ADDRESS) break;
+        if (kr != KERN_SUCCESS || !size || size > UINT64_MAX - (uint64_t)a) return 0;
+        uint64_t start = (uint64_t)a < hi ? (uint64_t)a : hi, end = (uint64_t)a + size < hi ? (uint64_t)a + size : hi;
+        if (start > prev && start - prev > largest) largest = start - prev;
+        if (end <= prev) return 0;
+        prev = end; a = (vm_address_t)end;
+    }
+    if (prev < hi && hi - prev > largest) largest = hi - prev;
+    return largest;
+}
 static void mem_init_once(void) {
     size_t pg = (size_t)getpagesize();
     if (RESERVE < 0x10000000 || DM_GAME_MEM_ALIAS > RESERVE - 0x10000000 ||
@@ -325,8 +343,26 @@ static void mem_init_once(void) {
     // Edition (two 60 GB reservations) at start. It is address space, not memory: the application pool bounds what is mapped. DM_ALIAS_SIZE=<bytes> sets another size, the heap and
     // stacks as they are; the profile's value reproduces an iPhone's address space on the Mac (the NSP script's heap check)
     size_t alias = dm_alias_size_for(dm_sdk_ounce());
+    g_as = MAP_FAILED;
+#if TARGET_OS_IPHONE
+    // kid-with-sword-remake L10.5: a larger alias region where the task map has room for it (the profile's mem_alias_room; DM_ALIAS_SIZE wins). Ocarina of Time filled its 8 GB
+    // to +7.75 GB after about 4-5 minutes of play and crashed twice (a null pool from its own allocator, BufferInitialize, then nvnMemoryPoolGetFlags) with no host refusal.
+    // It is address space, not memory: the application pool still bounds what is mapped. Kept only if the largest gap left afterwards still holds ALIAS_ROOM_LEFT, the room the
+    // shader libraries need to stay borrowed from their files (nvn_mtl.m lib_room, 8 GiB); otherwise the profile's mem_alias, as before (a phone with a smaller task map)
+    enum { ALIAS_ROOM_LEFT_GB = 8 };
+    { const char *as = getenv("DM_ALIAS_SIZE");
+      if (!(as && *as) && DM_GAME_MEM_ALIAS_ROOM > alias) {
+          size_t want = RESERVE - DM_GAME_MEM_ALIAS + DM_GAME_MEM_ALIAS_ROOM;
+          void *p = mmap(NULL, want, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+          uint64_t left = p != MAP_FAILED ? vm_largest_gap() : 0;
+          if (p != MAP_FAILED && left >= ((uint64_t)ALIAS_ROOM_LEFT_GB << 30)) { g_as = p; alias = DM_GAME_MEM_ALIAS_ROOM; }
+          else if (p != MAP_FAILED) munmap(p, want);
+          LOG("[mem] alias region %.2f GB (profile mem_alias_room %.2f GB: %s; largest address-space gap left %.1f GB, %d GB kept free)", alias / 1073741824.0, DM_GAME_MEM_ALIAS_ROOM / 1073741824.0,
+              g_as != MAP_FAILED ? "taken" : p == MAP_FAILED ? "no room to reserve it, mem_alias kept" : "too little room left, mem_alias kept", left / 1073741824.0, ALIAS_ROOM_LEFT_GB);
+      } }
+#endif
     g_reserve = RESERVE - DM_GAME_MEM_ALIAS + alias;
-    g_as = mmap(NULL, g_reserve, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (g_as == MAP_FAILED) g_as = mmap(NULL, g_reserve, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (g_as == MAP_FAILED) {
 #if TARGET_OS_IPHONE
         if (g_reserve > ((size_t)6 << 30))

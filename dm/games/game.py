@@ -256,6 +256,7 @@ def header_one(g):
          f'#define DM_GAME_ROMFS_MARKER {q(g.get("romfs_marker"))}',
          f'#define DM_GAME_MEM_RESERVE {g.int("mem_reserve"):#x}ull',
          f'#define DM_GAME_MEM_ALIAS {g.int("mem_alias"):#x}ull',
+         f'#define DM_GAME_MEM_ALIAS_ROOM {int(g.get("mem_alias_room", "0"), 0):#x}ull',   # the iPhone's alias region when its task map has room for it (hle_svc.c mem_init_once; 0 = mem_alias always)
          f'#define DM_GAME_MEM_STACK {g.int("mem_stack"):#x}ull',
          f'#define DM_GAME_APP_POOL {g.int("app_pool"):#x}ull',
          f'#define DM_GAME_MEM_USED {int(g.get("mem_used", "0x4000000"), 0):#x}ull',   # used memory reported beside the heap (hle_svc.c GetInfo UsedMemorySize)
