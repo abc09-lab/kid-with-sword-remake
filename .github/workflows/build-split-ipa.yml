@@ -12,22 +12,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Xcode and SDKs
+      - name: Check Xcode and build docs
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          cat README.md
+          find . -maxdepth 3 -not -path '*/.*'
 
-      - name: Inspect build scripts
+      - name: Setup Python venv and inspect scripts
         run: |
-          ls -la
-          ls -la dm/ || true
-          ls -la scripts/ || true
-
-      - name: Build Game-Free Split IPA
-        run: |
-          python3 -m pip install --upgrade pip
+          python3 -m venv .venv
+          source .venv/bin/activate
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-          find . -maxdepth 3 -name "*build*" -o -name "*pack*" -o -name "*ipa*"
+          for f in $(find . -maxdepth 3 -name "*build*" -o -name "*pack*" -o -name "*ipa*"); do
+            echo "=== FOUND: $f ==="
+          done
 
       - name: Upload Split IPA Artifact
         if: always()
