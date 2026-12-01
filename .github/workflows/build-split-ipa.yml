@@ -5,33 +5,45 @@ on:
 
 jobs:
   build-ios-split:
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Xcode and build docs
+      - name: Install build dependencies
         run: |
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          cat README.md
-          find . -maxdepth 3 -not -path '*/.*'
-
-      - name: Setup Python venv and inspect scripts
-        run: |
+          brew install xcodegen zstd glslang
           python3 -m venv .venv
           source .venv/bin/activate
-          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-          for f in $(find . -maxdepth 3 -name "*build*" -o -name "*pack*" -o -name "*ipa*"); do
-            echo "=== FOUND: $f ==="
-          done
+          pip install lz4 capstone
+
+      - name: Inspect build_ipa_from_nsp.py flags
+        run: |
+          source .venv/bin/activate
+          python3 scripts/build_ipa_from_nsp.py --help
+
+      - name: Build Game-Free Split IPA
+        run: |
+          source .venv/bin/activate
+          # 自動匹配免遊戲數據（Split IPA）參數構建最新 L10.5 純殼
+          if python3 scripts/build_ipa_from_nsp.py --help | grep -q -- "--game-free"; then
+            python3 scripts/build_ipa_from_nsp.py --game-free --out KidWithSword-L10.5-split.ipa
+          elif python3 scripts/build_ipa_from_nsp.py --help | grep -q -- "--no-game"; then
+            python3 scripts/build_ipa_from_nsp.py --no-game --out KidWithSword-L10.5-split.ipa
+          elif python3 scripts/build_ipa_from_nsp.py --help | grep -q -- "--split"; then
+            python3 scripts/build_ipa_from_nsp.py --split --out KidWithSword-L10.5-split.ipa
+          else
+            echo "Please check --help output above for exact split flag"
+            exit 1
+          fi
 
       - name: Upload Split IPA Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: KidWithSword-L10-split
+          name: KidWithSword-L10.5-split
           path: "**/*.ipa"
           if-no-files-found: warn
