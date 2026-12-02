@@ -1,6 +1,6 @@
 workflows:
-  build-nx2apple-oot-v153:
-    name: Build NX2Apple v1.5.3 Framework (OoT L10.5)
+  build-oot-ipa:
+    name: Build Latest Kid With Sword IPA
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -16,13 +16,7 @@ workflows:
           python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
           mkdir -p /Users/builder/oot_cache
 
-      - name: 2. 同步 NX2Apple v1.5.3 並注入 Kid With Sword 特調引擎
-        script: |
-          git clone https://github.com nx2apple_repo
-          (cd nx2apple_repo && python3 tools/engine.py sync)
-          cp -rn scripts dm ref docs nx2apple_repo/engine/
-
-      - name: 3. 從 Buzzheavier 高速直連下載並解壓 NUP（純淨目錄防 prod.keys）
+      - name: 2. 從 Buzzheavier 高速直連下載並解壓 NUP
         script: |
           mkdir -p nup_dir
           curl -fL -H "Referer: $BH_URL_1" "${BH_URL_1}/download" -o oot.z01
@@ -31,45 +25,27 @@ workflows:
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
           if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
-            echo "錯誤：未找到 .nup 檔案，請檢查連結或密碼"
+            echo "錯誤：未找到 .nup 檔案，請檢查 Buzzheavier 連結或密碼"
             exit 1
           fi
 
-      - name: 4. 構建共享框架與獨立 DmGame.framework（28分鐘斷點保存細於3GB快取）
+      - name: 3. 編譯新版 L10.5 Slim IPA（28分鐘分段保存細於3GB快取）
         script: |
           xcodebuild -downloadComponent MetalToolchain
-          # 先讓腳本建立標準目錄結構或還原上次進度（僅當快取非空時才還原）
           if [ -d "/Users/builder/oot_cache/shader" ] && [ "$(ls -A /Users/builder/oot_cache/shader)" ]; then
             mkdir -p nup_dir/0400486024DEC000_build/shader nup_dir/0400486024DEC000_build/rewrite
             cp -rn /Users/builder/oot_cache/shader/* nup_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
             cp -rn /Users/builder/oot_cache/rewrite/* nup_dir/0400486024DEC000_build/rewrite/ 2>/dev/null || true
           fi
 
-          cd nx2apple_repo/engine
-          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py ../../nup_dir \
-            --shell-framework \
+          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
-            -o ../../OoT_NX2Apple_Shared.ipa || true
+            -o OoT_Cheemu21_L10_5.ipa || true
 
-          # 若已完成打包，自動抽取獨立 DmGame.framework 方便熱加載
-          if [ -f "../../OoT_NX2Apple_Shared.ipa" ]; then
-            mkdir -p ../../fw_export
-            unzip -q ../../OoT_NX2Apple_Shared.ipa -d ../../fw_export/tmp
-            FW_PATH=$(find ../../fw_export/tmp -name "DmGame.framework" -type d | head -n 1)
-            if [ -n "$FW_PATH" ]; then
-              cp -r "$FW_PATH" ../../fw_export/
-              (cd ../../fw_export && zip -qr ../OoT_DmGame_Framework.zip DmGame.framework)
-            fi
-          fi
-
-          # 只保存 shader 與 rewrite 進度至快取（嚴格排除 25GB extract 遊戲檔，確保小於 3GB）
-          cd /Users/builder/clone
           mkdir -p /Users/builder/oot_cache/shader /Users/builder/oot_cache/rewrite
           cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/oot_cache/shader/ 2>/dev/null || true
           cp -rn nup_dir/0400486024DEC000_build/rewrite/* /Users/builder/oot_cache/rewrite/ 2>/dev/null || true
 
     artifacts:
-      - OoT_DmGame_Framework.zip
-      - OoT_NX2Apple_Shared.ipa
-      - nup_dir/0400486024DEC000_build/*.img
+      - OoT_Cheemu21_L10_5.ipa
