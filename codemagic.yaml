@@ -1,0 +1,29 @@
+workflows:
+  build-oot-ipa:
+    name: Build Latest Kid With Sword IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - oot_secrets
+    scripts:
+      - name: 1. 安裝依賴工具與 Python 套件
+        script: |
+          brew install cmake ninja p7zip xcodegen zstd glslang
+          pip3 install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd || pip3 install lz4 "capstone>=5,<6" fonttools nsz zbic
+      - name: 2. 下載並解壓遊戲執行碼 (exefs)
+        script: |
+          curl -L "$GAME_ZIP_URL" -o exefs_only.zip
+          7z x exefs_only.zip -p"$GAME_ZIP_PASS" -o./
+          rm -f exefs_only.zip
+          mkdir -p dump_dir/updates/131072/exefs dump_dir/updates/131072/romfs
+          cp -r game_input/exefs/* dump_dir/updates/131072/exefs/
+          python3 scripts/pack_dump.py dump_dir --version 131072
+      - name: 3. 雲端 Mac 編譯新版 L10.5 IPA（跳過 3GB 著色器編譯）
+        script: |
+          python3 scripts/build_ipa_from_nsp.py dump_dir \
+            --romfs separate \
+            --gpu none \
+            -o OoT_Cheemu21_L10_5.ipa
+    artifacts:
+      - OoT_Cheemu21_L10_5.ipa
