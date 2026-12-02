@@ -10,21 +10,20 @@ workflows:
       cache_paths:
         - /Users/builder/shader_persist
     scripts:
-      - name: 1. 安裝工具與 rclone
+      - name: 1. 安裝工具與 Python 套件
         script: |
-          brew install cmake ninja p7zip xcodegen zstd glslang coreutils rclone
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
           python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
-      - name: 2. 透過 rclone 授權直連高速下載並解壓 NUP（無視限流）
+      - name: 2. 透過官方授權直連高速下載並解壓 NUP
         script: |
-          mkdir -p ~/.config/rclone nup_dir /Users/builder/shader_persist
-          printf "%s\n" "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
-          rclone backend copyid gd1: "$NUP_ID_1" ./ -P
-          rclone backend copyid gd2: "$NUP_ID_2" ./ -P
+          mkdir -p nup_dir /Users/builder/shader_persist
+          curl -fL -H "Authorization: Bearer $GD_TOKEN_1" "https://googleapis.com" -o oot.z01
+          curl -fL -H "Authorization: Bearer $GD_TOKEN_2" "https://googleapis.com" -o oot.zip
           ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
           if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
-            echo "錯誤：未找到 .nup 檔案，請檢查密碼或檔案名稱"
+            echo "錯誤：未找到 .nup 檔案，請檢查密碼或 Token 是否有效"
             exit 1
           fi
       - name: 3. 編譯新版 L10.5 Slim IPA
