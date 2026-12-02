@@ -14,19 +14,19 @@ workflows:
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang coreutils
           python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
-      - name: 2. 透過官方授權直連高速下載並解壓 NUP
+      - name: 2. 從 Buzzheavier 高速直連下載並解壓 NUP（無限速、無封鎖）
         script: |
           mkdir -p nup_dir /Users/builder/shader_persist
-          curl -fL -H "Authorization: Bearer $GD_TOKEN_1" "https://googleapis.com" -o oot.z01
-          curl -fL -H "Authorization: Bearer $GD_TOKEN_2" "https://googleapis.com" -o oot.zip
+          curl -fL -H "Referer: $BH_URL_1" "${BH_URL_1}/download" -o oot.z01
+          curl -fL -H "Referer: $BH_URL_2" "${BH_URL_2}/download" -o oot.zip
           ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
           if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
-            echo "錯誤：未找到 .nup 檔案，請檢查 Token 是否過期或密碼是否正確"
+            echo "錯誤：未找到 .nup 檔案，請檢查 Buzzheavier 網址或密碼"
             exit 1
           fi
-      - name: 3. 編譯新版 L10.5 Slim IPA
+      - name: 3. 編譯新版 L10.5 Slim IPA（28分鐘分段保存快取）
         script: |
           xcodebuild -downloadComponent MetalToolchain
           gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
