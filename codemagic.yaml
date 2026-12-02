@@ -24,8 +24,6 @@ workflows:
       - name: 3. 編譯新版 L10.5 Slim IPA
         script: |
           xcodebuild -downloadComponent MetalToolchain
-          mkdir -p nup_dir/0400486024DEC000_build/shader
-          cp -rn /Users/builder/shader_persist/* nup_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
           gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
