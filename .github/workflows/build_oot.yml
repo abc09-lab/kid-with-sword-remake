@@ -3,7 +3,6 @@ name: Build OoT L10.5 Full IPA (Auto-Retry)
 on:
   workflow_dispatch:
   schedule:
-    # 每 2 小時自動檢查並重試一次，直至成功生成 IPA 為止
     - cron: '0 */2 * * *'
 
 jobs:
@@ -11,7 +10,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 240
     steps:
-      - name: 0. 檢查是否已經成功生成過 IPA（若已成功則自動跳過，絕不浪費額度）
+      - name: 0. 檢查是否已經成功生成過 IPA
         id: check_done
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -24,11 +23,14 @@ jobs:
             echo "done=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: 1. 清理虛擬機空間（騰出超過 60GB 放 26GB NUP）
+      - name: 1. 清理虛擬機空間（騰出超過 65GB 放 26GB NUP）
         if: steps.check_done.outputs.done == 'false'
         run: |
-          sudo rm -rf /Library/Developer/CoreSimulator/Volumes/*
+          sudo rm -rf /Library/Developer/CoreSimulator/*
           sudo rm -rf /Applications/Xcode_*.app
+          sudo rm -rf /Users/runner/Library/Android/sdk
+          sudo rm -rf /usr/local/share/dotnet
+          brew cleanup --prune=all
           df -h
 
       - name: 2. 拉取 cheemu21 最新源碼
