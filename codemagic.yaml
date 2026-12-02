@@ -8,27 +8,29 @@ workflows:
         - oot_secrets
     cache:
       cache_paths:
-        - nup_dir/0400486024DEC000_build
+        - shader_cache_dir
     scripts:
       - name: 1. 安裝工具與 Python 套件
         script: |
-          brew install cmake ninja p7zip xcodegen zstd glslang
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
           python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
       - name: 2. 從雙 Google Drive 下載並合併解壓 NUP
         script: |
-          if [ ! -d "nup_dir/0400486024DEC000_build" ]; then
-            mkdir -p nup_dir
-            gdown "$NUP_ID_1" -O oot.z01
-            gdown "$NUP_ID_2" -O oot.zip
-            7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
-            rm -f oot.z01 oot.zip
-          fi
-      - name: 3. 編譯新版 L10.5 Slim IPA（支援斷點續編快取）
+          mkdir -p nup_dir shader_cache_dir
+          gdown "$NUP_ID_1" -O oot.z01
+          gdown "$NUP_ID_2" -O oot.zip
+          7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
+          rm -f oot.z01 oot.zip
+      - name: 3. 編譯新版 L10.5 Slim IPA（限時 40 分鐘分段保存快取）
         script: |
           xcodebuild -downloadComponent MetalToolchain
-          python3 scripts/build_ipa_from_nsp.py nup_dir \
+          mkdir -p nup_dir/0400486024DEC000_build
+          cp -rn shader_cache_dir/* nup_dir/0400486024DEC000_build/ 2>/dev/null || true
+          # 限制單次最多跑 38 分鐘（2280秒），確保在 60 分鐘免費上限前正常結束並寫入快取
+          gtimeout 2280 python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
-            -o OoT_Cheemu21_L10_5.ipa
+            -o OoT_Cheemu21_L10_5.ipa || true
+          cp -rn nup_dir/0400486024DEC000_build/* shader_cache_dir/ 2>/dev/null || true
     artifacts:
       - OoT_Cheemu21_L10_5.ipa
