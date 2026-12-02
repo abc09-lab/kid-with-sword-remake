@@ -21,17 +21,16 @@ workflows:
           gdown "$NUP_ID_2" -O oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
-      - name: 3. 編譯新版 L10.5 Slim IPA（僅快取著色器，避開25GB本體爆容量）
+      - name: 3. 編譯新版 L10.5 Slim IPA（外置 work_build 並快取著色器）
         script: |
           xcodebuild -downloadComponent MetalToolchain
-          mkdir -p nup_dir/0400486024DEC000_build/shader
-          cp -rn /Users/builder/shader_persist/* nup_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
-          # 每次跑 28 分鐘（1680秒），確保留足時間打包上傳快取
+          mkdir -p work_build/shader
+          cp -rn /Users/builder/shader_persist/* work_build/shader/ 2>/dev/null || true
           gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
+            --work-dir work_build \
             --romfs separate \
             --gpu none \
             -o OoT_Cheemu21_L10_5.ipa || true
-          # 只保存 shader 資料夾，絕不將 25GB extract 遊戲檔塞入快取
-          cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/shader_persist/ 2>/dev/null || true
+          cp -rn work_build/shader/* /Users/builder/shader_persist/ 2>/dev/null || true
     artifacts:
       - OoT_Cheemu21_L10_5.ipa
