@@ -7,22 +7,17 @@ workflows:
       groups:
         - oot_secrets
     scripts:
-      - name: 1. 安裝工具與 gdown
+      - name: 1. 安裝工具與 Python 套件
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang
-          pip3 install --break-system-packages gdown lz4 "capstone>=5,<6" fonttools nsz zbic || pip3 install gdown lz4 "capstone>=5,<6" fonttools nsz zbic
+          python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
       - name: 2. 從雙 Google Drive 下載並合併解壓 NUP
         script: |
           mkdir -p nup_dir
           gdown "$NUP_ID_1" -O oot.z01
           gdown "$NUP_ID_2" -O oot.zip
-          if [ -n "$GAME_ZIP_PASS" ]; then
-            7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
-          else
-            7z x oot.zip -onup_dir/
-          fi
+          7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
-          ls -lh nup_dir/
       - name: 3. 編譯新版 L10.5 Slim IPA
         script: |
           xcodebuild -downloadComponent MetalToolchain
