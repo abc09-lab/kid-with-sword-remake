@@ -7,41 +7,28 @@ workflows:
       groups:
         - oot_secrets
     scripts:
-      - name: 1. 安裝依賴工具與 Python 套件
+      - name: 1. 安裝工具與 gdown
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang
-          pip3 install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd || pip3 install lz4 "capstone>=5,<6" fonttools nsz zbic
-      - name: 2. 下載並解壓遊戲執行碼與預分割著色器快取
+          pip3 install --break-system-packages gdown lz4 "capstone>=5,<6" fonttools nsz zbic || pip3 install gdown lz4 "capstone>=5,<6" fonttools nsz zbic
+      - name: 2. 從雙 Google Drive 下載並合併解壓 NUP
         script: |
-          curl -L "$GAME_ZIP_URL" -o exefs_only.zip
-          7z x exefs_only.zip -p"$GAME_ZIP_PASS" -o./
-          rm -f exefs_only.zip
-          mkdir -p dump_dir/updates/131072/exefs dump_dir/updates/131072/romfs
-          cp -r game_input/exefs/* dump_dir/updates/131072/exefs/
-          python3 scripts/pack_dump.py dump_dir --version 131072
-          mkdir -p work_build/shader
-          cp -r game_input/shader/* work_build/shader/
-      - name: 3. 安裝 MetalToolchain 並編譯新版 L10.5 IPA
+          mkdir -p nup_dir
+          gdown "$NUP_ID_1" -O oot.z01
+          gdown "$NUP_ID_2" -O oot.zip
+          if [ -n "$GAME_ZIP_PASS" ]; then
+            7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
+          else
+            7z x oot.zip -onup_dir/
+          fi
+          rm -f oot.z01 oot.zip
+          ls -lh nup_dir/
+      - name: 3. 編譯新版 L10.5 Slim IPA
         script: |
           xcodebuild -downloadComponent MetalToolchain
-          python3 scripts/build_ipa_from_nsp.py dump_dir \
-            --work-dir work_build \
+          python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
-            --allow-shader-regressions \
             -o OoT_Cheemu21_L10_5.ipa
-      - name: 4. 補回舊版 romfs.id 與 TSV 索引以對接 28GB 外置映像檔
-        script: |
-          mkdir -p temp_ipa
-          unzip -q OoT_Cheemu21_L10_5.ipa -d temp_ipa
-          APP_DIR=$(find temp_ipa/Payload -maxdepth 1 -name "*.app" -type d | head -n 1)
-          [ -f "game_input/romfs.id" ] && cp -f game_input/romfs.id "$APP_DIR/"
-          if [ -d "game_input/dm" ]; then
-            cp -f game_input/dm/*.tsv "$APP_DIR/dm/" 2>/dev/null || true
-            cp -f game_input/dm/texcut.stamp "$APP_DIR/dm/" 2>/dev/null || true
-          fi
-          rm -f OoT_Cheemu21_L10_5.ipa
-          (cd temp_ipa && zip -qr ../OoT_Cheemu21_L10_5.ipa Payload)
-          rm -rf temp_ipa
     artifacts:
       - OoT_Cheemu21_L10_5.ipa
