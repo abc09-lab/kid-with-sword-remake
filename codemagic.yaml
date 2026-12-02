@@ -19,8 +19,9 @@ workflows:
           mkdir -p dump_dir/updates/131072/exefs dump_dir/updates/131072/romfs
           cp -r game_input/exefs/* dump_dir/updates/131072/exefs/
           python3 scripts/pack_dump.py dump_dir --version 131072
-      - name: 3. 雲端 Mac 編譯新版 L10.5 IPA（跳過 3GB 著色器編譯）
+      - name: 3. 安裝 MetalToolchain 並編譯新版 L10.5 IPA
         script: |
+          xcodebuild -downloadComponent MetalToolchain
           python3 scripts/build_ipa_from_nsp.py dump_dir \
             --romfs separate \
             --gpu none \
