@@ -9,6 +9,7 @@ workflows:
     cache:
       cache_paths:
         - /Users/builder/shader_persist
+      key: shader-cache-v1-{{ epoch }}
     scripts:
       - name: 1. 安裝工具與 Python 套件
         script: |
@@ -21,12 +22,13 @@ workflows:
           gdown "$NUP_ID_2" -O oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
-      - name: 3. 編譯新版 L10.5 Slim IPA（外置 work_build 並快取著色器）
+      - name: 3. 編譯新版 L10.5 Slim IPA（直接指向 .nup 檔並更新快取）
         script: |
           xcodebuild -downloadComponent MetalToolchain
           mkdir -p work_build/shader
           cp -rn /Users/builder/shader_persist/* work_build/shader/ 2>/dev/null || true
-          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
+          NUP_FILE=$(ls nup_dir/*.nup | head -n 1)
+          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py "$NUP_FILE" \
             --work-dir work_build \
             --romfs separate \
             --gpu none \
