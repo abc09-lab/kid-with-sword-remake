@@ -45,7 +45,7 @@ jobs:
           brew install cmake ninja p7zip xcodegen zstd glslang
           python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
 
-      - name: 4. 從 Buzzheavier 高速直連下載並合併解壓 NUP
+      - name: 4. 從 Buzzheavier 突破 403 高速直連下載並合併解壓 NUP
         if: steps.check_done.outputs.done == 'false'
         env:
           URL1: ${{ secrets.NUP_ID_1 }}
@@ -53,8 +53,11 @@ jobs:
           PASS: ${{ secrets.GAME_ZIP_PASS }}
         run: |
           mkdir -p nup_dir
-          curl -fL -H "Referer: $URL1" "${URL1}/download" -o oot.z01
-          curl -fL -H "Referer: $URL2" "${URL2}/download" -o oot.zip
+          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+          DL1=$(curl -s -I -A "$UA" -H "Referer: $URL1" -H "hx-request: true" "${URL1}/download" | grep -i "hx-redirect:" | awk '{print $2}' | tr -d '\r\n')
+          DL2=$(curl -s -I -A "$UA" -H "Referer: $URL2" -H "hx-request: true" "${URL2}/download" | grep -i "hx-redirect:" | awk '{print $2}' | tr -d '\r\n')
+          curl -fL -A "$UA" "$DL1" -o oot.z01
+          curl -fL -A "$UA" "$DL2" -o oot.zip
           ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$PASS" -onup_dir/
           rm -f oot.z01 oot.zip
