@@ -19,8 +19,14 @@ workflows:
           mkdir -p nup_dir /Users/builder/shader_persist
           gdown "$NUP_ID_1" -O oot.z01
           gdown "$NUP_ID_2" -O oot.zip
+          ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
+          ls -lh nup_dir/
+          if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
+            echo "錯誤：未找到 .nup 檔案（Google Drive 可能暫時限流或密碼錯誤）"
+            exit 1
+          fi
       - name: 3. 編譯新版 L10.5 Slim IPA
         script: |
           xcodebuild -downloadComponent MetalToolchain
