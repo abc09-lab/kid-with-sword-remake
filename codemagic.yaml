@@ -2,7 +2,7 @@ workflows:
   build-oot-ipa:
     name: Build Latest Kid With Sword IPA
     instance_type: mac_mini_m2
-    max_build_duration: 120
+    max_build_duration: 60
     environment:
       groups:
         - oot_secrets
@@ -16,18 +16,19 @@ workflows:
           python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
       - name: 2. 從雙 Google Drive 下載並合併解壓 NUP
         script: |
-          mkdir -p nup_dir
-          gdown "$NUP_ID_1" -O oot.z01
-          gdown "$NUP_ID_2" -O oot.zip
-          7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
-          rm -f oot.z01 oot.zip
-      - name: 3. 編譯新版 L10.5 Slim IPA（快速著色器模式）
+          if [ ! -d "nup_dir/0400486024DEC000_build" ]; then
+            mkdir -p nup_dir
+            gdown "$NUP_ID_1" -O oot.z01
+            gdown "$NUP_ID_2" -O oot.zip
+            7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
+            rm -f oot.z01 oot.zip
+          fi
+      - name: 3. 編譯新版 L10.5 Slim IPA（支援斷點續編快取）
         script: |
           xcodebuild -downloadComponent MetalToolchain
           python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
-            --seen-shaders \
             -o OoT_Cheemu21_L10_5.ipa
     artifacts:
       - OoT_Cheemu21_L10_5.ipa
