@@ -1,6 +1,6 @@
 workflows:
-  build-oot-ipa:
-    name: Build Latest Kid With Sword IPA
+  build-nx2apple-oot-shared:
+    name: Build NX2Apple Shared Framework (OoT L10.5 Engine)
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -8,31 +8,59 @@ workflows:
         - oot_secrets
     cache:
       cache_paths:
-        - /Users/builder/shader_persist
+        - /Users/builder/nx2apple_persist
     scripts:
-      - name: 1. 安裝工具與 Python 套件
+      - name: 1. 安裝依賴工具與還原上次編譯進度
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-          python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
-      - name: 2. 從 Buzzheavier 高速直連下載並解壓 NUP（無限速、無封鎖）
+          python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+          mkdir -p /Users/builder/nx2apple_persist work_dir
+          cp -rn /Users/builder/nx2apple_persist/* work_dir/ 2>/dev/null || true
+
+      - name: 2. 準備特調引擎 (Kid With Sword L10.5) 與 NX2Apple 框架
         script: |
-          mkdir -p nup_dir /Users/builder/shader_persist
-          curl -fL -H "Referer: $BH_URL_1" "${BH_URL_1}/download" -o oot.z01
-          curl -fL -H "Referer: $BH_URL_2" "${BH_URL_2}/download" -o oot.zip
-          ls -lh oot.z01 oot.zip
-          7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
-          rm -f oot.z01 oot.zip
-          if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
-            echo "錯誤：未找到 .nup 檔案，請檢查 Buzzheavier 網址或密碼"
-            exit 1
+          if [ ! -d "work_dir/nx2apple" ]; then
+            git clone --recursive https://github.com work_dir/nx2apple || true
           fi
-      - name: 3. 編譯新版 L10.5 Slim IPA（28分鐘分段保存快取）
+          mkdir -p work_dir/engine_oot
+          cp -rn ./* work_dir/engine_oot/ 2>/dev/null || true
+
+      - name: 3. 下載並解壓《時之笛》NUP（若快取已存在則自動跳過）
+        script: |
+          mkdir -p work_dir/nup_dir
+          if ! ls work_dir/nup_dir/*.nup 1> /dev/null 2>&1; then
+            curl -fL -H "Referer: $BH_URL_1" "${BH_URL_1}/download" -o oot.z01
+            curl -fL -H "Referer: $BH_URL_2" "${BH_URL_2}/download" -o oot.zip
+            7z x oot.zip -p"$GAME_ZIP_PASS" -owork_dir/nup_dir/
+            rm -f oot.z01 oot.zip
+          fi
+
+      - name: 4. 構建共享框架 IPA 與獨立遊戲框架（支援中途停止續編）
         script: |
           xcodebuild -downloadComponent MetalToolchain
-          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
+          cd work_dir/engine_oot
+          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py ../nup_dir \
             --romfs separate \
             --gpu none \
-            -o OoT_Cheemu21_L10_5.ipa || true
-          cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/shader_persist/ 2>/dev/null || true
+            -o ../OoT_NX2Apple_Shared.ipa || true
+
+          # 若已完成 IPA 打包，自動抽取出「獨立遊戲框架包」方便合併入現有 IPA
+          if [ -f "../OoT_NX2Apple_Shared.ipa" ]; then
+            mkdir -p ../extracted_fw/GameFramework
+            unzip -q ../OoT_NX2Apple_Shared.ipa -d ../extracted_fw/tmp
+            APP_PATH=$(find ../extracted_fw/tmp/Payload -maxdepth 1 -name "*.app" -type d | head -n 1)
+            cp -r "$APP_PATH/Frameworks" ../extracted_fw/GameFramework/ 2>/dev/null || true
+            cp -r "$APP_PATH/dm" ../extracted_fw/GameFramework/ 2>/dev/null || true
+            cp -f "$APP_PATH/romfs.id" ../extracted_fw/GameFramework/ 2>/dev/null || true
+            (cd ../extracted_fw && zip -qr ../OoT_GameFramework_Only.zip GameFramework)
+          fi
+
+          # 保存現有編譯進度至雲端快取（排除原始 26GB NUP 避免爆快取容量）
+          cd /Users/builder/clone
+          mkdir -p /Users/builder/nx2apple_persist/engine_oot
+          cp -rn work_dir/engine_oot/* /Users/builder/nx2apple_persist/engine_oot/ 2>/dev/null || true
+
     artifacts:
-      - OoT_Cheemu21_L10_5.ipa
+      - work_dir/OoT_NX2Apple_Shared.ipa
+      - work_dir/OoT_GameFramework_Only.zip
+      - work_dir/nup_dir/*_build/*.img
