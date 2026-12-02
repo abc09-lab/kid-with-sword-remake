@@ -13,17 +13,44 @@ workflows:
       - name: 1. 安裝編譯工具與 Python 套件
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-          python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+          python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd requests
           mkdir -p /Users/builder/oot_cache
 
-      - name: 2. 從 Buzzheavier 突破 403 限制高速直連下載並解壓 NUP
+      - name: 2. 從 Buzzheavier 智能解析直連下載並解壓 NUP
         script: |
           mkdir -p nup_dir
-          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-          DL1=$(curl -s -I -A "$UA" -H "Referer: $BH_URL_1" -H "hx-request: true" "${BH_URL_1}/download" | grep -i "hx-redirect:" | awk '{print $2}' | tr -d '\r\n')
-          DL2=$(curl -s -I -A "$UA" -H "Referer: $BH_URL_2" -H "hx-request: true" "${BH_URL_2}/download" | grep -i "hx-redirect:" | awk '{print $2}' | tr -d '\r\n')
-          curl -fL -A "$UA" "$DL1" -o oot.z01
-          curl -fL -A "$UA" "$DL2" -o oot.zip
+          python3 - << 'EOF'
+          import os, re, requests
+
+          ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+          def download_bh(page_url, out_name):
+              s = requests.Session()
+              s.headers.update({"User-Agent": ua})
+              r = s.get(page_url)
+              print(f"Page {page_url} status: {r.status_code}")
+              # 嘗試觸發 /download 並檢查所有標頭或內容
+              r2 = s.get(f"{page_url.rstrip('/')}/download", headers={"Referer": page_url, "hx-request": "true"}, allow_redirects=False)
+              print("Download headers:", dict(r2.headers))
+              direct = r2.headers.get("hx-redirect") or r2.headers.get("Location")
+              if not direct:
+                  m = re.search(r'(https?://[^"\'\s>]+(?:/dl/|/files/|buzzheavier\.com)[^"\'\s>]*)', r2.text + r.text)
+                  direct = m.group(1) if m else None
+              if not direct:
+                  raise RuntimeError(f"無法解析直鏈，回應內容：{r2.text[:300]}")
+              if direct.startswith("/"):
+                  direct = "https://buzzheavier.com" + direct
+              print(f"Fetching {out_name} from {direct}")
+              with s.get(direct, headers={"Referer": page_url}, stream=True) as resp:
+                  resp.raise_for_status()
+                  with open(out_name, "wb") as f:
+                      for chunk in resp.iter_content(chunk_size=8*1024*1024):
+                          if chunk:
+                              f.write(chunk)
+
+          download_bh(os.environ["BH_URL_1"], "oot.z01")
+          download_bh(os.environ["BH_URL_2"], "oot.zip")
+          EOF
           ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
