@@ -1,0 +1,74 @@
+name: Build OoT L10.5 Full IPA (Auto-Retry)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每 2 小時自動檢查並重試一次，直至成功生成 IPA 為止
+    - cron: '0 */2 * * *'
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 240
+    steps:
+      - name: 0. 檢查是否已經成功生成過 IPA（若已成功則自動跳過，絕不浪費額度）
+        id: check_done
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SUCCESS_COUNT=$(gh run list --workflow=build_oot.yml --status=success --json databaseId --jq 'length')
+          echo "以往成功次數: $SUCCESS_COUNT"
+          if [ "$SUCCESS_COUNT" -gt "0" ]; then
+            echo "done=true" >> $GITHUB_OUTPUT
+          else
+            echo "done=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: 1. 清理虛擬機空間（騰出超過 60GB 放 26GB NUP）
+        if: steps.check_done.outputs.done == 'false'
+        run: |
+          sudo rm -rf /Library/Developer/CoreSimulator/Volumes/*
+          sudo rm -rf /Applications/Xcode_*.app
+          df -h
+
+      - name: 2. 拉取 cheemu21 最新源碼
+        if: steps.check_done.outputs.done == 'false'
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: 3. 安裝必要工具與 Python 套件
+        if: steps.check_done.outputs.done == 'false'
+        run: |
+          brew install cmake ninja p7zip xcodegen zstd glslang
+          python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+
+      - name: 4. 從 Google Drive 下載並合併解壓 NUP
+        if: steps.check_done.outputs.done == 'false'
+        env:
+          ID1: ${{ secrets.NUP_ID_1 }}
+          ID2: ${{ secrets.NUP_ID_2 }}
+          PASS: ${{ secrets.GAME_ZIP_PASS }}
+        run: |
+          mkdir -p nup_dir
+          gdown "$ID1" -O oot.z01
+          gdown "$ID2" -O oot.zip
+          7z x oot.zip -p"$PASS" -onup_dir/
+          rm -f oot.z01 oot.zip
+
+      - name: 5. 一次過完整編譯 L10.5 Slim IPA
+        if: steps.check_done.outputs.done == 'false'
+        run: |
+          xcodebuild -downloadComponent MetalToolchain
+          python3 scripts/build_ipa_from_nsp.py nup_dir \
+            --romfs separate \
+            --gpu none \
+            -o OoT_Cheemu21_L10_5.ipa
+
+      - name: 6. 輸出成品 IPA
+        if: steps.check_done.outputs.done == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OoT_Cheemu21_L10_5
+          path: OoT_Cheemu21_L10_5.ipa
+          retention-days: 7
