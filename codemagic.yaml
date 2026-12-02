@@ -11,7 +11,7 @@ workflows:
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang
           pip3 install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd || pip3 install lz4 "capstone>=5,<6" fonttools nsz zbic
-      - name: 2. 下載並解壓遊戲執行碼與著色器原始包
+      - name: 2. 下載並解壓遊戲執行碼與預分割著色器快取
         script: |
           curl -L "$GAME_ZIP_URL" -o exefs_only.zip
           7z x exefs_only.zip -p"$GAME_ZIP_PASS" -o./
@@ -19,14 +19,13 @@ workflows:
           mkdir -p dump_dir/updates/131072/exefs dump_dir/updates/131072/romfs
           cp -r game_input/exefs/* dump_dir/updates/131072/exefs/
           python3 scripts/pack_dump.py dump_dir --version 131072
-          if [ -d "game_input/shader" ]; then
-            mkdir -p dump_dir/0400486024DEC000_build/shader
-            cp -r game_input/shader/* dump_dir/0400486024DEC000_build/shader/
-          fi
+          mkdir -p work_build/shader
+          cp -r game_input/shader/* work_build/shader/
       - name: 3. 安裝 MetalToolchain 並編譯新版 L10.5 IPA
         script: |
           xcodebuild -downloadComponent MetalToolchain
           python3 scripts/build_ipa_from_nsp.py dump_dir \
+            --work-dir work_build \
             --romfs separate \
             --gpu none \
             --allow-shader-regressions \
