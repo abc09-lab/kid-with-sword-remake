@@ -9,7 +9,6 @@ workflows:
     cache:
       cache_paths:
         - /Users/builder/shader_persist
-      key: shader-cache-v1-{{ epoch }}
     scripts:
       - name: 1. 安裝工具與 Python 套件
         script: |
@@ -22,17 +21,15 @@ workflows:
           gdown "$NUP_ID_2" -O oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
-      - name: 3. 編譯新版 L10.5 Slim IPA（直接指向 .nup 檔並更新快取）
+      - name: 3. 編譯新版 L10.5 Slim IPA
         script: |
           xcodebuild -downloadComponent MetalToolchain
-          mkdir -p work_build/shader
-          cp -rn /Users/builder/shader_persist/* work_build/shader/ 2>/dev/null || true
-          NUP_FILE=$(ls nup_dir/*.nup | head -n 1)
-          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py "$NUP_FILE" \
-            --work-dir work_build \
+          mkdir -p nup_dir/0400486024DEC000_build/shader
+          cp -rn /Users/builder/shader_persist/* nup_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
+          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
             -o OoT_Cheemu21_L10_5.ipa || true
-          cp -rn work_build/shader/* /Users/builder/shader_persist/ 2>/dev/null || true
+          cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/shader_persist/ 2>/dev/null || true
     artifacts:
       - OoT_Cheemu21_L10_5.ipa
