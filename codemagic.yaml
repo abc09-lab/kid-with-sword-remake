@@ -12,20 +12,18 @@ workflows:
     scripts:
       - name: 1. 安裝工具與 Python 套件
         script: |
-          brew install cmake ninja p7zip xcodegen zstd glslang coreutils jq
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
           python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
-      - name: 2. 自動換取最新通行證並高速下載 NUP
+      - name: 2. 透過官方授權直連高速下載並解壓 NUP
         script: |
           mkdir -p nup_dir /Users/builder/shader_persist
-          TOKEN1=$(curl -s -X POST https://googleapis.com -d "client_id=://googleusercontent.com&grant_type=refresh_token&refresh_token=$GD_TOKEN_1" | jq -r .access_token)
-          TOKEN2=$(curl -s -X POST https://googleapis.com -d "client_id=://googleusercontent.com&grant_type=refresh_token&refresh_token=$GD_TOKEN_2" | jq -r .access_token)
-          curl -fL -H "Authorization: Bearer $TOKEN1" "https://googleapis.com" -o oot.z01
-          curl -fL -H "Authorization: Bearer $TOKEN2" "https://googleapis.com" -o oot.zip
+          curl -fL -H "Authorization: Bearer $GD_TOKEN_1" "https://googleapis.com" -o oot.z01
+          curl -fL -H "Authorization: Bearer $GD_TOKEN_2" "https://googleapis.com" -o oot.zip
           ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
           if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
-            echo "錯誤：未找到 .nup 檔案，請檢查 Refresh Token 或密碼"
+            echo "錯誤：未找到 .nup 檔案，請檢查 Token 是否過期或密碼是否正確"
             exit 1
           fi
       - name: 3. 編譯新版 L10.5 Slim IPA
