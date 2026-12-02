@@ -11,7 +11,7 @@ workflows:
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang
           pip3 install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd || pip3 install lz4 "capstone>=5,<6" fonttools nsz zbic
-      - name: 2. 下載並解壓遊戲執行碼 (exefs)
+      - name: 2. 下載並解壓遊戲執行碼與舊版索引
         script: |
           curl -L "$GAME_ZIP_URL" -o exefs_only.zip
           7z x exefs_only.zip -p"$GAME_ZIP_PASS" -o./
@@ -19,12 +19,27 @@ workflows:
           mkdir -p dump_dir/updates/131072/exefs dump_dir/updates/131072/romfs
           cp -r game_input/exefs/* dump_dir/updates/131072/exefs/
           python3 scripts/pack_dump.py dump_dir --version 131072
+          mkdir -p dump_dir/0400486024DEC000_build/shader
+          cp -f game_input/dm/*.tsv dump_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
       - name: 3. 安裝 MetalToolchain 並編譯新版 L10.5 IPA
         script: |
           xcodebuild -downloadComponent MetalToolchain
           python3 scripts/build_ipa_from_nsp.py dump_dir \
             --romfs separate \
             --gpu none \
+            --allow-shader-regressions \
             -o OoT_Cheemu21_L10_5.ipa
+      - name: 4. 合併舊版 TSV 著色器索引以對接 28GB 外置映像檔
+        script: |
+          if [ -d "game_input/dm" ]; then
+            mkdir -p temp_ipa
+            unzip -q OoT_Cheemu21_L10_5.ipa -d temp_ipa
+            APP_DIR=$(find temp_ipa/Payload -maxdepth 1 -name "*.app" -type d | head -n 1)
+            cp -f game_input/dm/*.tsv "$APP_DIR/dm/" 2>/dev/null || true
+            cp -f game_input/dm/texcut.stamp "$APP_DIR/dm/" 2>/dev/null || true
+            rm -f OoT_Cheemu21_L10_5.ipa
+            (cd temp_ipa && zip -qr ../OoT_Cheemu21_L10_5.ipa Payload)
+            rm -rf temp_ipa
+          fi
     artifacts:
       - OoT_Cheemu21_L10_5.ipa
