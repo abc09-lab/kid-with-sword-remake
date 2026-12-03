@@ -1,104 +1,51 @@
-name: Build OoT L10.5 Full IPA (Buzzheavier Auto-Retry)
+workflows:
+  build-oot-ipa:
+    name: Build Latest Kid With Sword IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - oot_secrets
+    cache:
+      cache_paths:
+        - /Users/builder/oot_cache
+    scripts:
+      - name: 1. 安裝編譯工具與 Python 套件
+        script: |
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
+          python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+          mkdir -p /Users/builder/oot_cache
 
-on:
-  workflow_dispatch:
-  schedule:
-    # 每小時自動搶機位重試一次，直至成功生成 IPA 為止
-    - cron: '0 * * * *'
-
-jobs:
-  build-ios:
-    runs-on: macos-latest
-    timeout-minutes: 240
-    steps:
-      - name: 0. 檢查是否已經成功生成過 IPA
-        id: check_done
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          SUCCESS_COUNT=$(gh run list -R ${{ github.repository }} --workflow=build_oot.yml --status=success --json databaseId --jq 'length')
-          echo "以往成功次數: $SUCCESS_COUNT"
-          if [ "$SUCCESS_COUNT" -gt "0" ]; then
-            echo "done=true" >> $GITHUB_OUTPUT
-          else
-            echo "done=false" >> $GITHUB_OUTPUT
+      - name: 2. 從新 Google Drive 下載並合併解壓 NUP
+        script: |
+          mkdir -p nup_dir
+          gdown "$NUP_ID_1" -O oot.z01
+          gdown "$NUP_ID_2" -O oot.zip
+          ls -lh oot.z01 oot.zip
+          7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
+          rm -f oot.z01 oot.zip
+          if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
+            echo "錯誤：未找到 .nup 檔案，請檢查檔案權限或密碼"
+            exit 1
           fi
 
-      - name: 1. 清理虛擬機空間（騰出超過 65GB 放 26GB NUP）
-        if: steps.check_done.outputs.done == 'false'
-        run: |
-          sudo rm -rf /Library/Developer/CoreSimulator/*
-          sudo rm -rf /Applications/Xcode_*.app
-          sudo rm -rf /Users/runner/Library/Android/sdk
-          sudo rm -rf /usr/local/share/dotnet
-          brew cleanup --prune=all
-          df -h
-
-      - name: 2. 拉取 cheemu21 最新源碼
-        if: steps.check_done.outputs.done == 'false'
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: 3. 安裝必要工具與真實瀏覽器下載引擎
-        if: steps.check_done.outputs.done == 'false'
-        run: |
-          brew install cmake ninja p7zip xcodegen zstd glslang
-          python3 -m pip install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic playwright
-          python3 -m playwright install chromium
-
-      - name: 4. 用真實 Chromium 瀏覽器從 Buzzheavier 下載並解壓 NUP
-        if: steps.check_done.outputs.done == 'false'
-        env:
-          URL1: ${{ secrets.NUP_ID_1 }}
-          URL2: ${{ secrets.NUP_ID_2 }}
-          PASS: ${{ secrets.GAME_ZIP_PASS }}
-        run: |
-          mkdir -p nup_dir
-          python3 -u - << 'EOF'
-          import os
-          from playwright.sync_api import sync_playwright
-
-          def browser_dl(url, out_name):
-              with sync_playwright() as p:
-                  browser = p.chromium.launch(headless=True)
-                  context = browser.new_context(accept_downloads=True)
-                  page = context.new_page()
-                  print(f"Opening {url} ...", flush=True)
-                  page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                  page.wait_for_timeout(3000)
-                  with page.expect_download(timeout=3600000) as download_info:
-                      btn = page.locator("a[hx-get*='/download'], a[href*='/download'], button:has-text('Download'), a:has-text('Download')").first
-                      if btn.count() > 0:
-                          btn.click()
-                      else:
-                          page.goto(f"{url.rstrip('/')}/download", wait_until="commit")
-                  download = download_info.value
-                  print(f"Downloading {out_name} ({download.suggested_filename}) ...", flush=True)
-                  download.save_as(out_name)
-                  print(f"Saved {out_name}!", flush=True)
-                  browser.close()
-
-          browser_dl(os.environ["URL1"], "oot.z01")
-          browser_dl(os.environ["URL2"], "oot.zip")
-          EOF
-          ls -lh oot.z01 oot.zip
-          7z x oot.zip -p"$PASS" -onup_dir/
-          rm -f oot.z01 oot.zip
-
-      - name: 5. 一次過完整編譯 L10.5 Slim IPA（無需分段）
-        if: steps.check_done.outputs.done == 'false'
-        run: |
+      - name: 3. 編譯新版 L10.5 Slim IPA（28分鐘分段保存細於3GB快取）
+        script: |
           xcodebuild -downloadComponent MetalToolchain
-          python3 scripts/build_ipa_from_nsp.py nup_dir \
+          if [ -d "/Users/builder/oot_cache/shader" ] && [ "$(ls -A /Users/builder/oot_cache/shader)" ]; then
+            mkdir -p nup_dir/0400486024DEC000_build/shader nup_dir/0400486024DEC000_build/rewrite
+            cp -rn /Users/builder/oot_cache/shader/* nup_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
+            cp -rn /Users/builder/oot_cache/rewrite/* nup_dir/0400486024DEC000_build/rewrite/ 2>/dev/null || true
+          fi
+
+          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
-            -o OoT_Cheemu21_L10_5.ipa
+            -o OoT_Cheemu21_L10_5.ipa || true
 
-      - name: 6. 輸出成品 IPA
-        if: steps.check_done.outputs.done == 'false'
-        uses: actions/upload-artifact@v4
-        with:
-          name: OoT_Cheemu21_L10_5
-          path: OoT_Cheemu21_L10_5.ipa
-          retention-days: 7
+          mkdir -p /Users/builder/oot_cache/shader /Users/builder/oot_cache/rewrite
+          cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/oot_cache/shader/ 2>/dev/null || true
+          cp -rn nup_dir/0400486024DEC000_build/rewrite/* /Users/builder/oot_cache/rewrite/ 2>/dev/null || true
+
+    artifacts:
+      - OoT_Cheemu21_L10_5.ipa
