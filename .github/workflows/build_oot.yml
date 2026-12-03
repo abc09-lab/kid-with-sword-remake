@@ -1,51 +1,82 @@
-workflows:
-  build-oot-ipa:
-    name: Build Latest Kid With Sword IPA
-    instance_type: mac_mini_m2
-    max_build_duration: 60
-    environment:
-      groups:
-        - oot_secrets
-    cache:
-      cache_paths:
-        - /Users/builder/oot_cache
-    scripts:
-      - name: 1. 安裝編譯工具與 Python 套件
-        script: |
-          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-          python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
-          mkdir -p /Users/builder/oot_cache
+name: Build OoT L10.5 Full IPA (Auto-Retry)
 
-      - name: 2. 從新 Google Drive 下載並合併解壓 NUP
-        script: |
+on:
+  workflow_dispatch:
+  schedule:
+    # 每 2 小時自動檢查並重試一次，一旦成功生成 IPA 就會自動跳過停止
+    - cron: '0 */2 * * *'
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 240
+    steps:
+      - name: 0. 檢查是否已經成功生成過 IPA
+        id: check_done
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SUCCESS_COUNT=$(gh run list -R ${{ github.repository }} --workflow=build_oot.yml --status=success --json databaseId --jq 'length')
+          echo "以往成功次數: $SUCCESS_COUNT"
+          if [ "$SUCCESS_COUNT" -gt "0" ]; then
+            echo "done=true" >> $GITHUB_OUTPUT
+          else
+            echo "done=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: 1. 清理虛擬機空間（騰出超過 65GB 放 26GB NUP）
+        if: steps.check_done.outputs.done == 'false'
+        run: |
+          sudo rm -rf /Library/Developer/CoreSimulator/*
+          sudo rm -rf /Applications/Xcode_*.app
+          sudo rm -rf /Users/runner/Library/Android/sdk
+          sudo rm -rf /usr/local/share/dotnet
+          brew cleanup --prune=all
+          df -h
+
+      - name: 2. 拉取 cheemu21 最新源碼
+        if: steps.check_done.outputs.done == 'false'
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: 3. 安裝必要工具與 Python 套件
+        if: steps.check_done.outputs.done == 'false'
+        run: |
+          brew install cmake ninja p7zip xcodegen zstd glslang
+          python3 -m pip install --break-system-packages gdown lz4 "capstone>=5,<6" fonttools nsz zbic
+
+      - name: 4. 從新 Google Drive 下載並合併解壓 NUP
+        if: steps.check_done.outputs.done == 'false'
+        env:
+          ID1: ${{ secrets.NUP_ID_1 }}
+          ID2: ${{ secrets.NUP_ID_2 }}
+          PASS: ${{ secrets.GAME_ZIP_PASS }}
+        run: |
           mkdir -p nup_dir
-          gdown "$NUP_ID_1" -O oot.z01
-          gdown "$NUP_ID_2" -O oot.zip
+          gdown "$ID1" -O oot.z01
+          gdown "$ID2" -O oot.zip
           ls -lh oot.z01 oot.zip
-          7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
+          7z x oot.zip -p"$PASS" -onup_dir/
           rm -f oot.z01 oot.zip
           if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
             echo "錯誤：未找到 .nup 檔案，請檢查檔案權限或密碼"
             exit 1
           fi
 
-      - name: 3. 編譯新版 L10.5 Slim IPA（28分鐘分段保存細於3GB快取）
-        script: |
+      - name: 5. 一次過完整編譯 L10.5 Slim IPA
+        if: steps.check_done.outputs.done == 'false'
+        run: |
           xcodebuild -downloadComponent MetalToolchain
-          if [ -d "/Users/builder/oot_cache/shader" ] && [ "$(ls -A /Users/builder/oot_cache/shader)" ]; then
-            mkdir -p nup_dir/0400486024DEC000_build/shader nup_dir/0400486024DEC000_build/rewrite
-            cp -rn /Users/builder/oot_cache/shader/* nup_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
-            cp -rn /Users/builder/oot_cache/rewrite/* nup_dir/0400486024DEC000_build/rewrite/ 2>/dev/null || true
-          fi
-
-          gtimeout 1680 python3 scripts/build_ipa_from_nsp.py nup_dir \
+          python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
-            -o OoT_Cheemu21_L10_5.ipa || true
+            -o OoT_Cheemu21_L10_5.ipa
 
-          mkdir -p /Users/builder/oot_cache/shader /Users/builder/oot_cache/rewrite
-          cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/oot_cache/shader/ 2>/dev/null || true
-          cp -rn nup_dir/0400486024DEC000_build/rewrite/* /Users/builder/oot_cache/rewrite/ 2>/dev/null || true
-
-    artifacts:
-      - OoT_Cheemu21_L10_5.ipa
+      - name: 6. 輸出成品 IPA
+        if: steps.check_done.outputs.done == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OoT_Cheemu21_L10_5
+          path: OoT_Cheemu21_L10_5.ipa
+          retention-days: 7
