@@ -1,6 +1,6 @@
 workflows:
   build-oot-ipa:
-    name: Build Latest Kid With Sword IPA
+    name: Build OoT L10.5 IPA (Stage 1 - Warm Shader Cache)
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -10,42 +10,105 @@ workflows:
       cache_paths:
         - /Users/builder/oot_cache
     scripts:
-      - name: 1. 安裝編譯工具與 Python 套件
+      - name: 1. Record start time, install tools and create Python venv
         script: |
-          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-          python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+          set -euo pipefail
+          date +%s > /tmp/build_start_ts
+
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils rsync
+
+          python3 -m venv /Users/builder/venv
+          /Users/builder/venv/bin/python -m pip install --upgrade pip
+          /Users/builder/venv/bin/python -m pip install \
+            gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+
+          command -v gtimeout
+          xcodebuild -downloadComponent MetalToolchain
+          xcodebuild -version
+          xcode-select -p
+          xcrun -sdk iphoneos metal --version
+
           mkdir -p /Users/builder/oot_cache/shader
 
-      - name: 2. 從新 Google Drive 下載並合併解壓 NUP
+      - name: 2. Download and extract NUP
         script: |
+          set -euo pipefail
+          rm -rf nup_dir oot.z01 oot.zip
           mkdir -p nup_dir
-          gdown "$NUP_ID_1" -O oot.z01
-          gdown "$NUP_ID_2" -O oot.zip
+
+          test -n "${NUP_ID_1:-}"
+          test -n "${NUP_ID_2:-}"
+          test -n "${GAME_ZIP_PASS:-}"
+
+          /Users/builder/venv/bin/gdown "$NUP_ID_1" -O oot.z01
+          /Users/builder/venv/bin/gdown "$NUP_ID_2" -O oot.zip
           ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
-          if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
-            echo "錯誤：未找到 .nup 檔案，請檢查檔案權限或密碼"
+
+          NUP_COUNT=$(find nup_dir -type f -iname "*.nup" | wc -l | tr -d ' ')
+          if [ "$NUP_COUNT" != "1" ]; then
+            echo "Expected exactly one .nup file; found $NUP_COUNT"
+            find nup_dir -type f -iname "*.nup" -print
             exit 1
           fi
+          NUP_FILE=$(find nup_dir -type f -iname "*.nup" -print -quit)
+          test -n "$NUP_FILE"
+          echo "NUP_FILE=$NUP_FILE"
 
-      - name: 3. 編譯新版 L10.5 Slim IPA（38分鐘跑滿並用盡3GB快取存著色器）
+      - name: 3. Restore cache, warm shaders within the time budget, and save progress
         script: |
+          set -euo pipefail
+          ROOT_DIR="$PWD"
+          BUILD_DIR="$ROOT_DIR/nup_dir/0400486024DEC000_build"
+          NUP_FILE=$(find "$ROOT_DIR/nup_dir" -type f -iname "*.nup" -print -quit)
+          test -n "$NUP_FILE"
+
+          mkdir -p "$BUILD_DIR/shader" /Users/builder/oot_cache/shader
+          rsync -a /Users/builder/oot_cache/shader/ "$BUILD_DIR/shader/"
+
           xcodebuild -downloadComponent MetalToolchain
-          if [ -d "/Users/builder/oot_cache/shader" ] && [ "$(ls -A /Users/builder/oot_cache/shader)" ]; then
-            mkdir -p nup_dir/0400486024DEC000_build/shader
-            cp -rn /Users/builder/oot_cache/shader/* nup_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
+
+          START_TS=$(cat /tmp/build_start_ts)
+          ELAPSED=$(( $(date +%s) - START_TS ))
+          SAFE_SEC=$((3600 - ELAPSED - 600))
+
+          if [ "$SAFE_SEC" -le 0 ]; then
+            echo "Warning: only ${SAFE_SEC}s remain after reserving 600s for cleanup/cache upload; skipping this warm-up run."
+            exit 0
           fi
 
-          # 第1次跑滿38分鐘（約達 85-90% 著色器進度）後主動安全停低並保存
-          gtimeout 2280 python3 scripts/build_ipa_from_nsp.py nup_dir \
+          echo "Elapsed: ${ELAPSED}s; shader warm-up time limit: ${SAFE_SEC}s"
+
+          set +e
+          gtimeout --signal=TERM --kill-after=30s "${SAFE_SEC}s" \
+            /Users/builder/venv/bin/python \
+            "$ROOT_DIR/scripts/build_ipa_from_nsp.py" \
+            "$NUP_FILE" \
             --romfs separate \
             --gpu none \
-            -o OoT_Cheemu21_L10_5.ipa || true
+            -o "$ROOT_DIR/OoT_Cheemu21_L10_5.ipa"
+          BUILD_RC=$?
+          set -e
 
-          # 只保存 shader 進度（排除 rewrite 騰出 700MB 空間，確保滿載 88% 進度仍小於 3GB）
-          cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/oot_cache/shader/ 2>/dev/null || true
-          du -sh /Users/builder/oot_cache/shader
+          rsync -a "$BUILD_DIR/shader/" /Users/builder/oot_cache/shader/
+          echo "Total cache directory size:"
+          du -sh /Users/builder/oot_cache
 
-    artifacts:
-      - OoT_Cheemu21_L10_5.ipa
+          case "$BUILD_RC" in
+            0)
+              if [ -s "$ROOT_DIR/OoT_Cheemu21_L10_5.ipa" ]; then
+                echo "Build completed and produced an IPA. This warm-cache workflow intentionally publishes no artifacts."
+              else
+                echo "Build returned success but no IPA was produced."
+                exit 1
+              fi
+              ;;
+            124|137|143)
+              echo "Expected warm-up timeout/termination (exit $BUILD_RC); saved shader cache for the next run."
+              ;;
+            *)
+              echo "Build failed with exit code $BUILD_RC."
+              exit "$BUILD_RC"
+              ;;
+          esac
