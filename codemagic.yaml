@@ -10,38 +10,41 @@ workflows:
       cache_paths:
         - /Users/builder/oot_cache
     scripts:
-      - name: 1. 安裝編譯工具與反偵測下載套件
+      - name: 1. 安裝編譯工具與真實瀏覽器下載引擎
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-          python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd curl_cffi
+          python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd playwright
+          python3 -m playwright install chromium
           mkdir -p /Users/builder/oot_cache
 
-      - name: 2. 模擬真實瀏覽器從 Buzzheavier 下載並解壓 NUP（零 Google Drive 消耗）
+      - name: 2. 用真實 Chromium 瀏覽器從 Buzzheavier 下載並解壓 NUP
         script: |
           mkdir -p nup_dir
           python3 - << 'EOF'
           import os
-          from curl_cffi import requests
+          from playwright.sync_api import sync_playwright
 
-          def dl_bh(url, out_name):
-              s = requests.Session(impersonate="chrome")
-              s.get(url)
-              r = s.get(f"{url.rstrip('/')}/download", headers={"Referer": url, "hx-request": "true"}, allow_redirects=False)
-              direct = r.headers.get("hx-redirect") or r.headers.get("Location")
-              if not direct:
-                  raise RuntimeError(f"未能取得直鏈：{r.status_code} {r.text[:200]}")
-              if direct.startswith("/"):
-                  direct = "https://buzzheavier.com" + direct
-              print(f"Downloading {out_name} -> {direct}")
-              resp = s.get(direct, headers={"Referer": url}, stream=True)
-              resp.raise_for_status()
-              with open(out_name, "wb") as f:
-                  for chunk in resp.iter_content(chunk_size=8*1024*1024):
-                      if chunk:
-                          f.write(chunk)
+          def browser_dl(url, out_name):
+              with sync_playwright() as p:
+                  browser = p.chromium.launch(headless=True)
+                  context = browser.new_context(accept_downloads=True)
+                  page = context.new_page()
+                  print(f"Opening {url} ...")
+                  page.goto(url, wait_until="networkidle")
+                  with page.expect_download(timeout=3600000) as download_info:
+                      # 觸發網頁上嘅下載按鈕或 /download 請求
+                      btn = page.locator("a[hx-get*='/download'], a[href*='/download'], button:has-text('Download')").first
+                      if btn.count() > 0:
+                          btn.click()
+                      else:
+                          page.goto(f"{url.rstrip('/')}/download")
+                  download = download_info.value
+                  print(f"Downloading {out_name} ({download.suggested_filename}) ...")
+                  download.save_as(out_name)
+                  browser.close()
 
-          dl_bh(os.environ["BH_URL_1"], "oot.z01")
-          dl_bh(os.environ["BH_URL_2"], "oot.zip")
+          browser_dl(os.environ["BH_URL_1"], "oot.z01")
+          browser_dl(os.environ["BH_URL_2"], "oot.zip")
           EOF
           ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
