@@ -30,14 +30,14 @@ workflows:
                   context = browser.new_context(accept_downloads=True)
                   page = context.new_page()
                   print(f"Opening {url} ...")
-                  page.goto(url, wait_until="networkidle")
+                  page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                  page.wait_for_timeout(3000)
                   with page.expect_download(timeout=3600000) as download_info:
-                      # 觸發網頁上嘅下載按鈕或 /download 請求
-                      btn = page.locator("a[hx-get*='/download'], a[href*='/download'], button:has-text('Download')").first
+                      btn = page.locator("a[hx-get*='/download'], a[href*='/download'], button:has-text('Download'), a:has-text('Download')").first
                       if btn.count() > 0:
                           btn.click()
                       else:
-                          page.goto(f"{url.rstrip('/')}/download")
+                          page.goto(f"{url.rstrip('/')}/download", wait_until="commit")
                   download = download_info.value
                   print(f"Downloading {out_name} ({download.suggested_filename}) ...")
                   download.save_as(out_name)
