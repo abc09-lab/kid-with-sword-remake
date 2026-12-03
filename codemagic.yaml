@@ -12,9 +12,8 @@ workflows:
     scripts:
       - name: 1. 安裝編譯工具與 Python 套件
         script: |
-          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
+          brew install cmake ninja p7zip xcodegen zstd glslang
           python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
-          mkdir -p /Users/builder/oot_cache
 
       - name: 2. 從新 Google Drive 下載並合併解壓 NUP
         script: |
@@ -29,7 +28,7 @@ workflows:
             exit 1
           fi
 
-      - name: 3. 編譯新版 L10.5 Slim IPA（25分鐘分段保存細於3GB快取）
+      - name: 3. 載入 2.11GB 快取並全速編譯完整版 L10.5 Slim IPA
         script: |
           xcodebuild -downloadComponent MetalToolchain
           if [ -d "/Users/builder/oot_cache/shader" ] && [ "$(ls -A /Users/builder/oot_cache/shader)" ]; then
@@ -38,14 +37,10 @@ workflows:
             cp -rn /Users/builder/oot_cache/rewrite/* nup_dir/0400486024DEC000_build/rewrite/ 2>/dev/null || true
           fi
 
-          gtimeout 1500 python3 scripts/build_ipa_from_nsp.py nup_dir \
+          python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
-            -o OoT_Cheemu21_L10_5.ipa || true
-
-          mkdir -p /Users/builder/oot_cache/shader /Users/builder/oot_cache/rewrite
-          cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/oot_cache/shader/ 2>/dev/null || true
-          cp -rn nup_dir/0400486024DEC000_build/rewrite/* /Users/builder/oot_cache/rewrite/ 2>/dev/null || true
+            -o OoT_Cheemu21_L10_5.ipa
 
     artifacts:
       - OoT_Cheemu21_L10_5.ipa
