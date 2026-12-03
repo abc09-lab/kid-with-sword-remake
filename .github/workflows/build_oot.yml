@@ -15,7 +15,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          SUCCESS_COUNT=$(gh run list --workflow=build_oot.yml --status=success --json databaseId --jq 'length')
+          SUCCESS_COUNT=$(gh run list -R ${{ github.repository }} --workflow=build_oot.yml --status=success --json databaseId --jq 'length')
           echo "以往成功次數: $SUCCESS_COUNT"
           if [ "$SUCCESS_COUNT" -gt "0" ]; then
             echo "done=true" >> $GITHUB_OUTPUT
