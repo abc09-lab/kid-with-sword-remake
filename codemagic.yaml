@@ -10,52 +10,44 @@ workflows:
       cache_paths:
         - /Users/builder/oot_cache
     scripts:
-      - name: 1. 安裝編譯工具與 Python 套件
+      - name: 1. 安裝編譯工具與反偵測下載套件
         script: |
           brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-          python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd requests
+          python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd curl_cffi
           mkdir -p /Users/builder/oot_cache
 
-      - name: 2. 從 Buzzheavier 智能解析直連下載並解壓 NUP
+      - name: 2. 模擬真實瀏覽器從 Buzzheavier 下載並解壓 NUP（零 Google Drive 消耗）
         script: |
           mkdir -p nup_dir
           python3 - << 'EOF'
-          import os, re, requests
+          import os
+          from curl_cffi import requests
 
-          ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-
-          def download_bh(page_url, out_name):
-              s = requests.Session()
-              s.headers.update({"User-Agent": ua})
-              r = s.get(page_url)
-              print(f"Page {page_url} status: {r.status_code}")
-              # 嘗試觸發 /download 並檢查所有標頭或內容
-              r2 = s.get(f"{page_url.rstrip('/')}/download", headers={"Referer": page_url, "hx-request": "true"}, allow_redirects=False)
-              print("Download headers:", dict(r2.headers))
-              direct = r2.headers.get("hx-redirect") or r2.headers.get("Location")
+          def dl_bh(url, out_name):
+              s = requests.Session(impersonate="chrome")
+              s.get(url)
+              r = s.get(f"{url.rstrip('/')}/download", headers={"Referer": url, "hx-request": "true"}, allow_redirects=False)
+              direct = r.headers.get("hx-redirect") or r.headers.get("Location")
               if not direct:
-                  m = re.search(r'(https?://[^"\'\s>]+(?:/dl/|/files/|buzzheavier\.com)[^"\'\s>]*)', r2.text + r.text)
-                  direct = m.group(1) if m else None
-              if not direct:
-                  raise RuntimeError(f"無法解析直鏈，回應內容：{r2.text[:300]}")
+                  raise RuntimeError(f"未能取得直鏈：{r.status_code} {r.text[:200]}")
               if direct.startswith("/"):
                   direct = "https://buzzheavier.com" + direct
-              print(f"Fetching {out_name} from {direct}")
-              with s.get(direct, headers={"Referer": page_url}, stream=True) as resp:
-                  resp.raise_for_status()
-                  with open(out_name, "wb") as f:
-                      for chunk in resp.iter_content(chunk_size=8*1024*1024):
-                          if chunk:
-                              f.write(chunk)
+              print(f"Downloading {out_name} -> {direct}")
+              resp = s.get(direct, headers={"Referer": url}, stream=True)
+              resp.raise_for_status()
+              with open(out_name, "wb") as f:
+                  for chunk in resp.iter_content(chunk_size=8*1024*1024):
+                      if chunk:
+                          f.write(chunk)
 
-          download_bh(os.environ["BH_URL_1"], "oot.z01")
-          download_bh(os.environ["BH_URL_2"], "oot.zip")
+          dl_bh(os.environ["BH_URL_1"], "oot.z01")
+          dl_bh(os.environ["BH_URL_2"], "oot.zip")
           EOF
           ls -lh oot.z01 oot.zip
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
           if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
-            echo "錯誤：未找到 .nup 檔案，請檢查 Buzzheavier 連結或密碼"
+            echo "錯誤：未找到 .nup 檔案"
             exit 1
           fi
 
