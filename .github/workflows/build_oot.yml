@@ -1,14 +1,31 @@
-name: Build OoT L10.5 Full IPA (Buzzheavier 4-Hour Runner)
+name: Build OoT L10.5 Full IPA (Buzzheavier Auto-Retry)
 
 on:
   workflow_dispatch:
+  schedule:
+    # 每小時自動搶機位重試一次，直至成功生成 IPA 為止
+    - cron: '0 * * * *'
 
 jobs:
   build-ios:
     runs-on: macos-latest
     timeout-minutes: 240
     steps:
+      - name: 0. 檢查是否已經成功生成過 IPA
+        id: check_done
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SUCCESS_COUNT=$(gh run list -R ${{ github.repository }} --workflow=build_oot.yml --status=success --json databaseId --jq 'length')
+          echo "以往成功次數: $SUCCESS_COUNT"
+          if [ "$SUCCESS_COUNT" -gt "0" ]; then
+            echo "done=true" >> $GITHUB_OUTPUT
+          else
+            echo "done=false" >> $GITHUB_OUTPUT
+          fi
+
       - name: 1. 清理虛擬機空間（騰出超過 65GB 放 26GB NUP）
+        if: steps.check_done.outputs.done == 'false'
         run: |
           sudo rm -rf /Library/Developer/CoreSimulator/*
           sudo rm -rf /Applications/Xcode_*.app
@@ -18,17 +35,20 @@ jobs:
           df -h
 
       - name: 2. 拉取 cheemu21 最新源碼
+        if: steps.check_done.outputs.done == 'false'
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
       - name: 3. 安裝必要工具與真實瀏覽器下載引擎
+        if: steps.check_done.outputs.done == 'false'
         run: |
           brew install cmake ninja p7zip xcodegen zstd glslang
           python3 -m pip install --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic playwright
           python3 -m playwright install chromium
 
       - name: 4. 用真實 Chromium 瀏覽器從 Buzzheavier 下載並解壓 NUP
+        if: steps.check_done.outputs.done == 'false'
         env:
           URL1: ${{ secrets.NUP_ID_1 }}
           URL2: ${{ secrets.NUP_ID_2 }}
@@ -67,6 +87,7 @@ jobs:
           rm -f oot.z01 oot.zip
 
       - name: 5. 一次過完整編譯 L10.5 Slim IPA（無需分段）
+        if: steps.check_done.outputs.done == 'false'
         run: |
           xcodebuild -downloadComponent MetalToolchain
           python3 scripts/build_ipa_from_nsp.py nup_dir \
@@ -75,6 +96,7 @@ jobs:
             -o OoT_Cheemu21_L10_5.ipa
 
       - name: 6. 輸出成品 IPA
+        if: steps.check_done.outputs.done == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: OoT_Cheemu21_L10_5
