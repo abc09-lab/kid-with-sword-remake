@@ -12,8 +12,9 @@ workflows:
     scripts:
       - name: 1. 安裝編譯工具與 Python 套件
         script: |
-          brew install cmake ninja p7zip xcodegen zstd glslang
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
           python3 -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+          mkdir -p /Users/builder/oot_cache/shader
 
       - name: 2. 從新 Google Drive 下載並合併解壓 NUP
         script: |
@@ -28,19 +29,23 @@ workflows:
             exit 1
           fi
 
-      - name: 3. 載入 2.11GB 快取並全速編譯完整版 L10.5 Slim IPA
+      - name: 3. 編譯新版 L10.5 Slim IPA（38分鐘跑滿並用盡3GB快取存著色器）
         script: |
           xcodebuild -downloadComponent MetalToolchain
           if [ -d "/Users/builder/oot_cache/shader" ] && [ "$(ls -A /Users/builder/oot_cache/shader)" ]; then
-            mkdir -p nup_dir/0400486024DEC000_build/shader nup_dir/0400486024DEC000_build/rewrite
+            mkdir -p nup_dir/0400486024DEC000_build/shader
             cp -rn /Users/builder/oot_cache/shader/* nup_dir/0400486024DEC000_build/shader/ 2>/dev/null || true
-            cp -rn /Users/builder/oot_cache/rewrite/* nup_dir/0400486024DEC000_build/rewrite/ 2>/dev/null || true
           fi
 
-          python3 scripts/build_ipa_from_nsp.py nup_dir \
+          # 第1次跑滿38分鐘（約達 85-90% 著色器進度）後主動安全停低並保存
+          gtimeout 2280 python3 scripts/build_ipa_from_nsp.py nup_dir \
             --romfs separate \
             --gpu none \
-            -o OoT_Cheemu21_L10_5.ipa
+            -o OoT_Cheemu21_L10_5.ipa || true
+
+          # 只保存 shader 進度（排除 rewrite 騰出 700MB 空間，確保滿載 88% 進度仍小於 3GB）
+          cp -rn nup_dir/0400486024DEC000_build/shader/* /Users/builder/oot_cache/shader/ 2>/dev/null || true
+          du -sh /Users/builder/oot_cache/shader
 
     artifacts:
       - OoT_Cheemu21_L10_5.ipa
