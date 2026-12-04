@@ -1,4 +1,4 @@
-name: Build OoT L10.5 IPA (Private Release)
+name: Build OoT L10.5 IPA (Xcode 27 + Cache + Private Release)
 
 on:
   workflow_dispatch:
@@ -12,9 +12,12 @@ concurrency:
   group: oot-l10-5-private-build
   cancel-in-progress: false
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 240
 
     env:
@@ -29,7 +32,6 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-
           ASSETS=$(gh release view "$RELEASE_TAG" \
             --repo "$TARGET_REPO" \
             --json assets \
@@ -47,7 +49,6 @@ jobs:
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-
           sudo rm -rf /Library/Developer/CoreSimulator
           sudo rm -rf /Users/runner/Library/Android/sdk
           sudo rm -rf /usr/local/share/dotnet
@@ -61,20 +62,31 @@ jobs:
           ref: L
           submodules: recursive
 
-      - name: Install build tools and Python environment
+      - name: Restore OoT shader cache
+        if: steps.check_done.outputs.done != 'true'
+        id: oot-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: nup_dir/0400486024DEC000_build/shader
+          key: oot-xcode27-shaders-${{ github.sha }}
+          restore-keys: |
+            oot-xcode27-shaders-
+
+      - name: Select Xcode 27 and install build tools
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Active Xcode: $LATEST_XCODE"
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          xcodebuild -version
 
           brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-
           python3 -m venv "$RUNNER_TEMP/oot-venv"
           "$RUNNER_TEMP/oot-venv/bin/python" -m pip install --upgrade pip
           "$RUNNER_TEMP/oot-venv/bin/python" -m pip install \
             gdown lz4 "capstone>=5,<6" fonttools nsz zbic
-
-          xcodebuild -version
-          xcode-select -p
 
       - name: Download and extract the NUP
         if: steps.check_done.outputs.done != 'true'
@@ -84,13 +96,8 @@ jobs:
           ZIP_PASS: ${{ secrets.GAME_ZIP_PASS }}
         run: |
           set -euo pipefail
-
-          test -n "$BUZZ_URL_1"
-          test -n "$BUZZ_URL_2"
-          test -n "$ZIP_PASS"
-
-          rm -rf nup_dir oot.z01 oot.zip
           mkdir -p nup_dir
+          rm -f oot.z01 oot.zip
 
           curl --fail --location --retry 5 --retry-all-errors \
             --retry-delay 10 --connect-timeout 30 \
@@ -106,27 +113,16 @@ jobs:
 
           7z t oot.zip "-p$ZIP_PASS"
           7z x oot.zip "-p$ZIP_PASS" "-onup_dir/"
-
           rm -f oot.z01 oot.zip
 
           NUP_COUNT=$(find nup_dir -type f -iname "*.nup" | wc -l | tr -d ' ')
-          if [ "$NUP_COUNT" != "1" ]; then
-            echo "Expected exactly one .nup file; found $NUP_COUNT"
-            find nup_dir -type f -iname "*.nup" -print
-            exit 1
-          fi
-
-          NUP_FILE=$(find nup_dir -type f -iname "*.nup" -print -quit)
-          test -n "$NUP_FILE"
-          echo "Found one NUP input."
+          test "$NUP_COUNT" = "1" || { echo "Expected 1 .nup, found $NUP_COUNT"; exit 1; }
 
       - name: Build and verify IPA
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-
-          NUP_FILE=$(find "$GITHUB_WORKSPACE/nup_dir" \
-            -type f -iname "*.nup" -print -quit)
+          NUP_FILE=$(find "$GITHUB_WORKSPACE/nup_dir" -type f -iname "*.nup" -print -quit)
           test -n "$NUP_FILE"
 
           xcodebuild -downloadComponent MetalToolchain
@@ -138,12 +134,18 @@ jobs:
             --title-id 0400486024DEC000 \
             --romfs separate \
             --gpu none \
-            --allow-other-metal \
             -o "$GITHUB_WORKSPACE/$IPA_NAME"
 
           test -s "$GITHUB_WORKSPACE/$IPA_NAME"
           unzip -tq "$GITHUB_WORKSPACE/$IPA_NAME"
           shasum -a 256 "$GITHUB_WORKSPACE/$IPA_NAME"
+
+      - name: Save OoT shader cache
+        if: always() && steps.check_done.outputs.done != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: nup_dir/0400486024DEC000_build/shader
+          key: oot-xcode27-shaders-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Split IPA and upload to private Release
         if: steps.check_done.outputs.done != 'true'
@@ -151,55 +153,31 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-
-          test -n "${GH_TOKEN:-}"
-          test -s "$IPA_NAME"
-
-          # Keep each Release asset below the usual 2 GB per-asset limit.
           rm -f "${IPA_NAME}.7z."*
           7z a -mx0 -v1900m "${IPA_NAME}.7z" "$IPA_NAME"
 
           shopt -s nullglob
           PARTS=("${IPA_NAME}.7z."*)
-          if [ "${#PARTS[@]}" -eq 0 ]; then
-            echo "No split archive parts were created."
-            exit 1
-          fi
+          test "${#PARTS[@]}" -gt 0
 
-          printf '%s\n' "${PARTS[@]}"
           shasum -a 256 "${PARTS[@]}" > SHA256SUMS.txt
-          printf 'IPA=%s\nSOURCE_COMMIT=%s\n' \
-            "$IPA_NAME" "$GITHUB_SHA" > BUILD_COMPLETE.txt
+          printf 'IPA=%s\nSOURCE_COMMIT=%s\n' "$IPA_NAME" "$GITHUB_SHA" > BUILD_COMPLETE.txt
 
-          if ! gh release view "$RELEASE_TAG" \
-            --repo "$TARGET_REPO" >/dev/null 2>&1; then
+          if ! gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" \
               --repo "$TARGET_REPO" \
               --title "OoT L10.5 Slim IPA" \
-              --notes "Private automated build. Download every .7z.### part, then verify SHA256SUMS.txt before extracting."
+              --notes "Private automated build."
           fi
 
-          # Remove assets from an earlier incomplete attempt so stale split volumes
-          # cannot be mistaken for this build's archive.
-          OLD_ASSETS=$(gh release view "$RELEASE_TAG" \
-            --repo "$TARGET_REPO" \
-            --json assets \
-            --jq '.assets[].name' || true)
-
+          OLD_ASSETS=$(gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" --json assets --jq '.assets[].name' || true)
           while IFS= read -r asset; do
             case "$asset" in
               "$IPA_NAME".7z.*|SHA256SUMS.txt|BUILD_COMPLETE.txt)
-                gh release delete-asset "$RELEASE_TAG" "$asset" \
-                  --repo "$TARGET_REPO" --yes || true
+                gh release delete-asset "$RELEASE_TAG" "$asset" --repo "$TARGET_REPO" --yes || true
                 ;;
             esac
           done <<< "$OLD_ASSETS"
 
-          gh release upload "$RELEASE_TAG" "${PARTS[@]}" SHA256SUMS.txt \
-            --repo "$TARGET_REPO"
-
-          # Upload the marker last; the next scheduled run skips only if this exists.
-          gh release upload "$RELEASE_TAG" BUILD_COMPLETE.txt \
-            --repo "$TARGET_REPO"
-
-          echo "Private Release upload completed."
+          gh release upload "$RELEASE_TAG" "${PARTS[@]}" SHA256SUMS.txt --repo "$TARGET_REPO"
+          gh release upload "$RELEASE_TAG" BUILD_COMPLETE.txt --repo "$TARGET_REPO"
