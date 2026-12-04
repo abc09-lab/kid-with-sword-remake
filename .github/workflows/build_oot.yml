@@ -1,87 +1,204 @@
-name: Build OoT L10.5 Full IPA (Private Release)
+name: Build OoT L10.5 IPA (Private Release)
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 */4 * * *'
+    - cron: "0 */2 * * *"
 
 permissions:
   contents: read
+
+concurrency:
+  group: oot-l10-5-private-build
+  cancel-in-progress: false
 
 jobs:
   build-ios:
     runs-on: macos-latest
     timeout-minutes: 240
+
+    env:
+      TARGET_REPO: abc09-lab/oot-builds
+      RELEASE_TAG: oot-l10-5
+      IPA_NAME: OoT_Cheemu21_L10_5.ipa
+
     steps:
-      - name: 0. 檢查私人倉庫是否已有最新成品
+      - name: Check whether private release is already complete
         id: check_done
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
-          COUNT=$(gh release list -R abc09-lab/oot-builds --limit 1 --json tagName --jq 'length')
-          if [ "$COUNT" -gt "0" ]; then
-            echo "私人倉庫已有成品，自動跳過本次編譯"
-            exit 0
+          set -euo pipefail
+
+          ASSETS=$(gh release view "$RELEASE_TAG" \
+            --repo "$TARGET_REPO" \
+            --json assets \
+            --jq '.assets[].name' 2>/dev/null || true)
+
+          if printf '%s\n' "$ASSETS" | grep -Fxq "BUILD_COMPLETE.txt"; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+            echo "Completed private release already exists; skipping build."
+          else
+            echo "done=false" >> "$GITHUB_OUTPUT"
+            echo "No completed private release found; proceeding."
           fi
-      - name: 1. 安全清理非 Xcode 緩存
+
+      - name: Clean non-Xcode files and inspect disk
+        if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          sudo rm -rf /Library/Developer/CoreSimulator/*
+
+          sudo rm -rf /Library/Developer/CoreSimulator
           sudo rm -rf /Users/runner/Library/Android/sdk
           sudo rm -rf /usr/local/share/dotnet
           brew cleanup --prune=all
           df -h
 
-      - name: 2. 拉取源碼
+      - name: Checkout Kid with Sword source
+        if: steps.check_done.outputs.done != 'true'
         uses: actions/checkout@v4
         with:
+          ref: L
           submodules: recursive
 
-      - name: 3. 安裝工具與建立獨立 Python 虛擬環境
+      - name: Install build tools and Python environment
+        if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          brew install cmake ninja p7zip xcodegen zstd glslang
-          python3 -m venv /Users/runner/venv
-          /Users/runner/venv/bin/pip install --upgrade pip
-          /Users/runner/venv/bin/pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic
 
-      - name: 4. 下載並驗證唯一 NUP
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
+
+          python3 -m venv "$RUNNER_TEMP/oot-venv"
+          "$RUNNER_TEMP/oot-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/oot-venv/bin/python" -m pip install \
+            gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+
+          xcodebuild -version
+          xcode-select -p
+
+      - name: Download and extract the NUP
+        if: steps.check_done.outputs.done != 'true'
         env:
-          ID1: ${{ secrets.NUP_ID_1 }}
-          ID2: ${{ secrets.NUP_ID_2 }}
-          PASS: ${{ secrets.GAME_ZIP_PASS }}
+          BUZZ_URL_1: ${{ secrets.BUZZHEAVIER_URL_1 }}
+          BUZZ_URL_2: ${{ secrets.BUZZHEAVIER_URL_2 }}
+          ZIP_PASS: ${{ secrets.GAME_ZIP_PASS }}
         run: |
           set -euo pipefail
+
+          test -n "$BUZZ_URL_1"
+          test -n "$BUZZ_URL_2"
+          test -n "$ZIP_PASS"
+
+          rm -rf nup_dir oot.z01 oot.zip
           mkdir -p nup_dir
-          /Users/runner/venv/bin/gdown "$ID1" -O oot.z01
-          /Users/runner/venv/bin/gdown "$ID2" -O oot.zip
-          7z x oot.zip -p"$PASS" -onup_dir/
+
+          curl --fail --location --retry 5 --retry-all-errors \
+            --retry-delay 10 --connect-timeout 30 \
+            "$BUZZ_URL_1" --output oot.z01
+
+          curl --fail --location --retry 5 --retry-all-errors \
+            --retry-delay 10 --connect-timeout 30 \
+            "$BUZZ_URL_2" --output oot.zip
+
+          test -s oot.z01
+          test -s oot.zip
+          ls -lh oot.z01 oot.zip
+
+          7z t oot.zip "-p$ZIP_PASS"
+          7z x oot.zip "-p$ZIP_PASS" "-onup_dir/"
+
           rm -f oot.z01 oot.zip
 
           NUP_COUNT=$(find nup_dir -type f -iname "*.nup" | wc -l | tr -d ' ')
-          test "$NUP_COUNT" = "1" || { echo "Expected 1 .nup, found $NUP_COUNT"; exit 1; }
+          if [ "$NUP_COUNT" != "1" ]; then
+            echo "Expected exactly one .nup file; found $NUP_COUNT"
+            find nup_dir -type f -iname "*.nup" -print
+            exit 1
+          fi
 
-      - name: 5. 完整編譯 L10.5 Slim IPA
+          NUP_FILE=$(find nup_dir -type f -iname "*.nup" -print -quit)
+          test -n "$NUP_FILE"
+          echo "Found one NUP input."
+
+      - name: Build and verify IPA
+        if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          NUP_FILE=$(find "$PWD/nup_dir" -type f -iname "*.nup" -print -quit)
+
+          NUP_FILE=$(find "$GITHUB_WORKSPACE/nup_dir" \
+            -type f -iname "*.nup" -print -quit)
+          test -n "$NUP_FILE"
+
           xcodebuild -downloadComponent MetalToolchain
-          /Users/runner/venv/bin/python scripts/build_ipa_from_nsp.py "$NUP_FILE" \
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun -sdk iphoneos metal --version
+
+          "$RUNNER_TEMP/oot-venv/bin/python" \
+            scripts/build_ipa_from_nsp.py "$NUP_FILE" \
+            --title-id 0400486024DEC000 \
             --romfs separate \
             --gpu none \
-            -o OoT_Cheemu21_L10_5.ipa
+            -o "$GITHUB_WORKSPACE/$IPA_NAME"
 
-          test -s OoT_Cheemu21_L10_5.ipa
-          unzip -tq OoT_Cheemu21_L10_5.ipa
+          test -s "$GITHUB_WORKSPACE/$IPA_NAME"
+          unzip -tq "$GITHUB_WORKSPACE/$IPA_NAME"
+          shasum -a 256 "$GITHUB_WORKSPACE/$IPA_NAME"
 
-      - name: 6. 私有上傳至 oot-builds Releases
+      - name: Split IPA and upload to private Release
+        if: steps.check_done.outputs.done != 'true'
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          7z a -mx0 -v1900m OoT_Cheemu21_L10_5.7z OoT_Cheemu21_L10_5.ipa
-          TAG_NAME="oot-l10-5-$(date -u +%Y%m%d-%H%M)"
-          gh release create "$TAG_NAME" OoT_Cheemu21_L10_5.7z.* \
-            -R abc09-lab/oot-builds \
-            --title "OoT L10.5 Slim IPA ($TAG_NAME)" \
-            --notes "自動編譯並私有存檔成品"
+
+          test -n "${GH_TOKEN:-}"
+          test -s "$IPA_NAME"
+
+          # Keep each Release asset below the usual 2 GB per-asset limit.
+          rm -f "${IPA_NAME}.7z."*
+          7z a -mx0 -v1900m "${IPA_NAME}.7z" "$IPA_NAME"
+
+          shopt -s nullglob
+          PARTS=("${IPA_NAME}.7z."*)
+          if [ "${#PARTS[@]}" -eq 0 ]; then
+            echo "No split archive parts were created."
+            exit 1
+          fi
+
+          printf '%s\n' "${PARTS[@]}"
+          shasum -a 256 "${PARTS[@]}" > SHA256SUMS.txt
+          printf 'IPA=%s\nSOURCE_COMMIT=%s\n' \
+            "$IPA_NAME" "$GITHUB_SHA" > BUILD_COMPLETE.txt
+
+          if ! gh release view "$RELEASE_TAG" \
+            --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --repo "$TARGET_REPO" \
+              --title "OoT L10.5 Slim IPA" \
+              --notes "Private automated build. Download every .7z.### part, then verify SHA256SUMS.txt before extracting."
+          fi
+
+          # Remove assets from an earlier incomplete attempt so stale split volumes
+          # cannot be mistaken for this build's archive.
+          OLD_ASSETS=$(gh release view "$RELEASE_TAG" \
+            --repo "$TARGET_REPO" \
+            --json assets \
+            --jq '.assets[].name' || true)
+
+          while IFS= read -r asset; do
+            case "$asset" in
+              "$IPA_NAME".7z.*|SHA256SUMS.txt|BUILD_COMPLETE.txt)
+                gh release delete-asset "$RELEASE_TAG" "$asset" \
+                  --repo "$TARGET_REPO" --yes || true
+                ;;
+            esac
+          done <<< "$OLD_ASSETS"
+
+          gh release upload "$RELEASE_TAG" "${PARTS[@]}" SHA256SUMS.txt \
+            --repo "$TARGET_REPO"
+
+          # Upload the marker last; the next scheduled run skips only if this exists.
+          gh release upload "$RELEASE_TAG" BUILD_COMPLETE.txt \
+            --repo "$TARGET_REPO"
+
+          echo "Private Release upload completed."
