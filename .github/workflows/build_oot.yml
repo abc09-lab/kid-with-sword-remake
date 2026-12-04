@@ -1,4 +1,4 @@
-name: Build OoT L10.5 IPA (Hardened Xcode 27.2 + Private Release)
+name: Build OoT L10.5 IPA
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: oot-l10-5-private-build
+  group: oot-l10-5-build
   cancel-in-progress: false
 
 env:
@@ -19,14 +19,13 @@ jobs:
   build-ios:
     runs-on: xcode-27
     timeout-minutes: 240
-
     env:
       TARGET_REPO: abc09-lab/oot-builds
       RELEASE_TAG: oot-l10-5
       IPA_NAME: OoT_Cheemu21_L10_5.ipa
 
     steps:
-      - name: 1. Verify private repo token & check completion status
+      - name: Check token and release status
         id: check_done
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
@@ -42,46 +41,95 @@ jobs:
             echo "done=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: 2. Pin Xcode 27.2 and verify Metal toolchain
+      - name: Select Xcode 27.2
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          XCODE_27_2="/Applications/Xcode_27.2.0.app"
-          [ -d "$XCODE_27_2" ] || XCODE_27_2="/Applications/Xcode_27.2.app"
-          test -d "$XCODE_27_2"
-          sudo xcode-select -s "$XCODE_27_2/Contents/Developer"
+          XCODE_DIR="/Applications/Xcode_27.2.0.app"
+          [ -d "$XCODE_DIR" ] || XCODE_DIR="/Applications/Xcode_27.2.app"
+          sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
           xcodebuild -version | grep -q "Xcode 27.2"
           xcodebuild -downloadComponent MetalToolchain
-          xcrun --sdk iphoneos --show-sdk-version
-          xcrun -sdk iphoneos metal --version
 
-      - name: 3. Free real disk space (+18GB)
+      - name: Free disk space
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          df -h
           xcrun simctl delete all || true
           xcrun simctl runtime delete all || true
           sudo rm -rf /Users/runner/hostedtoolcache/* /Users/runner/Library/Android/sdk /usr/local/share/dotnet /usr/local/lib/node_modules || true
           brew cleanup --prune=all || true
-          df -h
           FREE_GB=$(df -g "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')
-          echo "Available disk space: ${FREE_GB} GB"
-          test "$FREE_GB" -ge 50
+          test "$FREE_GB" -ge 55
 
-      - name: 4. Checkout Kid with Sword source
+      - name: Checkout source
         if: steps.check_done.outputs.done != 'true'
         uses: actions/checkout@v4
         with:
           ref: L
           submodules: recursive
 
-      - name: 5. Restore OoT shader cache
+      - name: Restore shader cache
         if: steps.check_done.outputs.done != 'true'
-        id: oot-cache
         uses: actions/cache/restore@v4
         with:
           path: nup_dir/0400486024DEC000_build/shader
           key: oot-xcode27-shaders-${{ github.sha }}
           restore-keys: |
             oot-xcode27-shaders-
+
+      - name: Install dependencies
+        if: steps.check_done.outputs.done != 'true'
+        run: |
+          set -euo pipefail
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
+          python3 -m venv "$RUNNER_TEMP/oot-venv"
+          "$RUNNER_TEMP/oot-venv/bin/python" -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic
+
+      - name: Fetch and extract NUP
+        if: steps.check_done.outputs.done != 'true'
+        env:
+          URL1: ${{ secrets.BUZZHEAVIER_URL_1 }}
+          URL2: ${{ secrets.BUZZHEAVIER_URL_2 }}
+          PASS: ${{ secrets.GAME_ZIP_PASS }}
+        run: |
+          set -euo pipefail
+          mkdir -p nup_dir
+          curl -fL --retry 5 --retry-all-errors "$URL1" -o oot.z01
+          curl -fL --retry 5 --retry-all-errors "$URL2" -o oot.zip
+          7z t oot.zip "-p$PASS"
+          7z x oot.zip "-p$PASS" -onup_dir/
+          rm -f oot.z01 oot.zip
+          test "$(find nup_dir -type f -iname "*.nup" | wc -l | tr -d ' ')" = "1"
+
+      - name: Compile IPA
+        if: steps.check_done.outputs.done != 'true'
+        run: |
+          set -euo pipefail
+          NUP=$(find "$GITHUB_WORKSPACE/nup_dir" -type f -iname "*.nup" -print -quit)
+          "$RUNNER_TEMP/oot-venv/bin/python" scripts/build_ipa_from_nsp.py "$NUP" --title-id 0400486024DEC000 --romfs separate --gpu none -o "$GITHUB_WORKSPACE/$IPA_NAME"
+          test -s "$GITHUB_WORKSPACE/$IPA_NAME"
+          unzip -tq "$GITHUB_WORKSPACE/$IPA_NAME"
+
+      - name: Save shader cache
+        if: always() && steps.check_done.outputs.done != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: nup_dir/0400486024DEC000_build/shader
+          key: oot-xcode27-shaders-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload to private release
+        if: steps.check_done.outputs.done != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          rm -f "${IPA_NAME}.7z."*
+          7z a -mx0 -v1900m "${IPA_NAME}.7z" "$IPA_NAME"
+          PARTS=("${IPA_NAME}.7z."*)
+          shasum -a 256 "${PARTS[@]}" > SHA256SUMS.txt
+          printf 'IPA=%s\nCOMMIT=%s\n' "$IPA_NAME" "$GITHUB_SHA" > BUILD_COMPLETE.txt
+          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "OoT L10.5 IPA" --notes "Private build"
+          gh release upload "$RELEASE_TAG" "${PARTS[@]}" SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
+          gh release upload "$RELEASE_TAG" BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
