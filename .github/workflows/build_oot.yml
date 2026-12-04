@@ -3,7 +3,7 @@ name: Build OoT L10.5 Full IPA (Private Release)
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 19 * * *'
+    - cron: '0 */4 * * *'
 
 permissions:
   contents: read
