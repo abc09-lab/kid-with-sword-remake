@@ -1,6 +1,6 @@
 workflows:
   build-oot-ipa:
-    name: Build OoT L10.5 IPA (Stage 1 - Warm Shader Cache)
+    name: Build OoT L10.5 IPA (Split Cache <3GB + Artifact Export)
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -24,21 +24,13 @@ workflows:
 
           command -v gtimeout
           xcodebuild -downloadComponent MetalToolchain
-          xcodebuild -version
-          xcode-select -p
-          xcrun -sdk iphoneos metal --version
-
           mkdir -p /Users/builder/oot_cache/shader
 
-      - name: 2. Download and extract NUP from Buzzheavier
+      - name: 2. Download NUP from Buzzheavier
         script: |
           set -euo pipefail
           rm -rf nup_dir oot.z01 oot.zip
           mkdir -p nup_dir
-
-          test -n "${BUZZHEAVIER_URL_1:-}"
-          test -n "${BUZZHEAVIER_URL_2:-}"
-          test -n "${GAME_ZIP_PASS:-}"
 
           curl --fail --location --retry 5 --retry-all-errors \
             --retry-delay 10 --connect-timeout 30 \
@@ -48,25 +40,11 @@ workflows:
             --retry-delay 10 --connect-timeout 30 \
             "$BUZZHEAVIER_URL_2" --output oot.zip
 
-          test -s oot.z01
-          test -s oot.zip
-          ls -lh oot.z01 oot.zip
-
           7z t oot.zip -p"$GAME_ZIP_PASS"
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
 
-          NUP_COUNT=$(find nup_dir -type f -iname "*.nup" | wc -l | tr -d ' ')
-          if [ "$NUP_COUNT" != "1" ]; then
-            echo "Expected exactly one .nup file; found $NUP_COUNT"
-            find nup_dir -type f -iname "*.nup" -print
-            exit 1
-          fi
-          NUP_FILE=$(find nup_dir -type f -iname "*.nup" -print -quit)
-          test -n "$NUP_FILE"
-          echo "NUP_FILE=$NUP_FILE"
-
-      - name: 3. Restore cache, warm shaders within time budget, and save progress
+      - name: 3. Merge native cache (<3GB) + external cache, build, and export overflow
         script: |
           set -euo pipefail
           ROOT_DIR="$PWD"
@@ -75,18 +53,29 @@ workflows:
           test -n "$NUP_FILE"
 
           mkdir -p "$BUILD_DIR/shader" /Users/builder/oot_cache/shader
+
+          # 1. 還原 Codemagic 原生快取（< 2.6GB）
           rsync -a /Users/builder/oot_cache/shader/ "$BUILD_DIR/shader/"
+
+          # 2. 若有設定外部額外快取直鏈（EXTRA_CACHE_URL），自動下載並合併
+          if [ -n "${EXTRA_CACHE_URL:-}" ]; then
+            echo "Downloading external extra shader cache..."
+            curl --fail --location --retry 5 "$EXTRA_CACHE_URL" -o extra_cache.7z
+            7z x extra_cache.7z -o"$BUILD_DIR/shader/" -y
+            rm -f extra_cache.7z
+          fi
+
+          echo "Total merged shader cache size before build:"
+          du -sh "$BUILD_DIR/shader"
 
           START_TS=$(cat /tmp/build_start_ts)
           ELAPSED=$(( $(date +%s) - START_TS ))
           SAFE_SEC=$((3600 - ELAPSED - 600))
 
           if [ "$SAFE_SEC" -le 0 ]; then
-            echo "Warning: insufficient time left; skipping warm-up."
+            echo "Insufficient time left; skipping compile."
             exit 0
           fi
-
-          echo "Elapsed: ${ELAPSED}s; shader warm-up limit: ${SAFE_SEC}s"
 
           set +e
           gtimeout --signal=TERM --kill-after=30s "${SAFE_SEC}s" \
@@ -99,20 +88,51 @@ workflows:
           BUILD_RC=$?
           set -e
 
-          rsync -a "$BUILD_DIR/shader/" /Users/builder/oot_cache/shader/
-          echo "Total cache size:"
+          # 3. 智慧分流：前 2500MB 留給 Codemagic 原生快取，超出部分打包進 Artifacts 供你下載
+          rm -rf /Users/builder/oot_cache/shader/* "$ROOT_DIR/overflow_shader"
+          mkdir -p /Users/builder/oot_cache/shader "$ROOT_DIR/overflow_shader"
+
+          /Users/builder/venv/bin/python - << 'EOF'
+          import os, shutil
+          src = os.environ["BUILD_DIR"] + "/shader"
+          native_dst = "/Users/builder/oot_cache/shader"
+          overflow_dst = os.environ["ROOT_DIR"] + "/overflow_shader"
+          limit_bytes = 2500 * 1024 * 1024  # 嚴格控制在 2.5GB 內，絕不超 3GB
+          current = 0
+          for root, _, files in os.walk(src):
+              rel = os.path.relpath(root, src)
+              for f in sorted(files):
+                  fp = os.path.join(root, f)
+                  sz = os.path.getsize(fp)
+                  target_base = native_dst if (current + sz <= limit_bytes) else overflow_dst
+                  if target_base == native_dst:
+                      current += sz
+                  out_dir = os.path.join(target_base, rel)
+                  os.makedirs(out_dir, exist_ok=True)
+                  shutil.copy2(fp, os.path.join(out_dir, f))
+          print(f"Native cache allocated: {current / (1024*1024):.1f} MB")
+          EOF
+
+          if [ -n "$(find "$ROOT_DIR/overflow_shader" -type f -print -quit)" ]; then
+            (cd "$ROOT_DIR/overflow_shader" && 7z a -mx1 "$ROOT_DIR/OoT_Extra_Shader_Cache.7z" .)
+            ls -lh "$ROOT_DIR/OoT_Extra_Shader_Cache.7z"
+          fi
+
           du -sh /Users/builder/oot_cache
 
           case "$BUILD_RC" in
             0)
               test -s "$ROOT_DIR/OoT_Cheemu21_L10_5.ipa"
-              echo "Build completed early."
+              echo "SUCCESS: Final IPA generated!"
               ;;
             124|137|143)
-              echo "Expected warm-up timeout (exit $BUILD_RC); shader cache saved."
+              echo "Timeout reached safely; native cache (<2.5GB) saved & overflow exported."
               ;;
             *)
-              echo "Build failed with exit code $BUILD_RC."
               exit "$BUILD_RC"
               ;;
           esac
+
+    artifacts:
+      - OoT_Cheemu21_L10_5.ipa
+      - OoT_Extra_Shader_Cache.7z
