@@ -1,84 +1,77 @@
-name: Build OoT L10.5 Full IPA (Auto-Retry)
+name: Build OoT L10.5 Full IPA (Private Release)
 
 on:
   workflow_dispatch:
   schedule:
-    # 每 2 小時自動檢查並重試一次，一旦成功生成 IPA 就會自動跳過停止
-    - cron: '0 */2 * * *'
+    - cron: '0 19 * * *'
+
+permissions:
+  contents: read
 
 jobs:
   build-ios:
     runs-on: macos-latest
     timeout-minutes: 240
     steps:
-      - name: 0. 檢查是否已經成功生成過 IPA
-        id: check_done
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: 1. 安全清理非 Xcode 緩存
         run: |
-          SUCCESS_COUNT=$(gh run list -R ${{ github.repository }} --workflow=build_oot.yml --status=success --json databaseId --jq 'length')
-          echo "以往成功次數: $SUCCESS_COUNT"
-          if [ "$SUCCESS_COUNT" -gt "0" ]; then
-            echo "done=true" >> $GITHUB_OUTPUT
-          else
-            echo "done=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: 1. 清理虛擬機空間（騰出超過 65GB 放 26GB NUP）
-        if: steps.check_done.outputs.done == 'false'
-        run: |
+          set -euo pipefail
           sudo rm -rf /Library/Developer/CoreSimulator/*
-          sudo rm -rf /Applications/Xcode_*.app
           sudo rm -rf /Users/runner/Library/Android/sdk
           sudo rm -rf /usr/local/share/dotnet
           brew cleanup --prune=all
           df -h
 
-      - name: 2. 拉取 cheemu21 最新源碼
-        if: steps.check_done.outputs.done == 'false'
+      - name: 2. 拉取源碼
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: 3. 安裝必要工具與 Python 套件
-        if: steps.check_done.outputs.done == 'false'
+      - name: 3. 安裝工具與建立獨立 Python 虛擬環境
         run: |
+          set -euo pipefail
           brew install cmake ninja p7zip xcodegen zstd glslang
-          python3 -m pip install --break-system-packages gdown lz4 "capstone>=5,<6" fonttools nsz zbic
+          python3 -m venv /Users/runner/venv
+          /Users/runner/venv/bin/pip install --upgrade pip
+          /Users/runner/venv/bin/pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic
 
-      - name: 4. 從新 Google Drive 下載並合併解壓 NUP
-        if: steps.check_done.outputs.done == 'false'
+      - name: 4. 下載並驗證唯一 NUP
         env:
           ID1: ${{ secrets.NUP_ID_1 }}
           ID2: ${{ secrets.NUP_ID_2 }}
           PASS: ${{ secrets.GAME_ZIP_PASS }}
         run: |
+          set -euo pipefail
           mkdir -p nup_dir
-          gdown "$ID1" -O oot.z01
-          gdown "$ID2" -O oot.zip
-          ls -lh oot.z01 oot.zip
+          /Users/runner/venv/bin/gdown "$ID1" -O oot.z01
+          /Users/runner/venv/bin/gdown "$ID2" -O oot.zip
           7z x oot.zip -p"$PASS" -onup_dir/
           rm -f oot.z01 oot.zip
-          if ! ls nup_dir/*.nup 1> /dev/null 2>&1; then
-            echo "錯誤：未找到 .nup 檔案，請檢查檔案權限或密碼"
-            exit 1
-          fi
 
-      - name: 5. 一次過完整編譯 L10.5 Slim IPA
-        if: steps.check_done.outputs.done == 'false'
+          NUP_COUNT=$(find nup_dir -type f -iname "*.nup" | wc -l | tr -d ' ')
+          test "$NUP_COUNT" = "1" || { echo "Expected 1 .nup, found $NUP_COUNT"; exit 1; }
+
+      - name: 5. 完整編譯 L10.5 Slim IPA
         run: |
+          set -euo pipefail
+          NUP_FILE=$(find "$PWD/nup_dir" -type f -iname "*.nup" -print -quit)
           xcodebuild -downloadComponent MetalToolchain
-          python3 scripts/build_ipa_from_nsp.py nup_dir \
+          /Users/runner/venv/bin/python scripts/build_ipa_from_nsp.py "$NUP_FILE" \
             --romfs separate \
             --gpu none \
             -o OoT_Cheemu21_L10_5.ipa
 
-      - name: 6. 切分 450MB 並上傳至 GitHub Releases（繞過 500MB Artifact 上限）
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          7z a -mx0 -v450m OoT_Cheemu21_L10_5.7z OoT_Cheemu21_L10_5.ipa
-          gh release delete oot-l10-5-build -R ${{ github.repository }} -y || true
-          gh release create oot-l10-5-build OoT_Cheemu21_L10_5.7z.* \
-            -R ${{ github.repository }} --title "OoT L10.5 Slim IPA" --notes "自動編譯成品"
+          test -s OoT_Cheemu21_L10_5.ipa
+          unzip -tq OoT_Cheemu21_L10_5.ipa
 
+      - name: 6. 私有上傳至 oot-builds Releases
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          7z a -mx0 -v1900m OoT_Cheemu21_L10_5.7z OoT_Cheemu21_L10_5.ipa
+          TAG_NAME="oot-l10-5-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$TAG_NAME" OoT_Cheemu21_L10_5.7z.* \
+            -R abc09-lab/oot-builds \
+            --title "OoT L10.5 Slim IPA ($TAG_NAME)" \
+            --notes "自動編譯並私有存檔成品"
