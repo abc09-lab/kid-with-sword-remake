@@ -45,10 +45,11 @@ jobs:
             echo "No completed private release found; proceeding."
           fi
 
-      - name: Clean non-Xcode files and inspect disk
+      - name: Clean unused Xcode versions and caches (Free +25GB)
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
+          sudo rm -rf /Applications/Xcode_27.0*.app /Applications/Xcode_27.1*.app
           sudo rm -rf /Library/Developer/CoreSimulator
           sudo rm -rf /Users/runner/Library/Android/sdk
           sudo rm -rf /usr/local/share/dotnet
@@ -72,11 +73,10 @@ jobs:
           restore-keys: |
             oot-xcode27-shaders-
 
-      - name: Select Xcode 27 and install build tools
+      - name: Select Xcode 27.2 and install build tools
         if: steps.check_done.outputs.done != 'true'
         run: |
           set -euo pipefail
-          ls -d /Applications/Xcode*.app || true
           LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
           echo "Active Xcode: $LATEST_XCODE"
           sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
@@ -107,13 +107,10 @@ jobs:
             --retry-delay 10 --connect-timeout 30 \
             "$BUZZ_URL_2" --output oot.zip
 
-          test -s oot.z01
-          test -s oot.zip
-          ls -lh oot.z01 oot.zip
-
           7z t oot.zip "-p$ZIP_PASS"
           7z x oot.zip "-p$ZIP_PASS" "-onup_dir/"
           rm -f oot.z01 oot.zip
+          df -h
 
           NUP_COUNT=$(find nup_dir -type f -iname "*.nup" | wc -l | tr -d ' ')
           test "$NUP_COUNT" = "1" || { echo "Expected 1 .nup, found $NUP_COUNT"; exit 1; }
