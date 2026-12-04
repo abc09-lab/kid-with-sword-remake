@@ -66,18 +66,16 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xcrun -sdk iphoneos metal --version
 
-      - name: 3. Free disk space and enforce minimum 58GB free check
-        if: steps.check_done.outputs.done != 'true'
-        run: |
-          set -euo pipefail
-          xcrun simctl delete all || true
-          sudo rm -rf /Users/runner/hostedtoolcache/*
-          sudo rm -rf /Library/Developer/CoreSimulator/*
-          sudo rm -rf /Users/runner/Library/Android/sdk
-          sudo rm -rf /usr/local/share/dotnet
-          sudo rm -rf /usr/local/lib/node_modules
-          brew cleanup --prune=all
-          df -h
+          - name: 3. Free real disk space (+18GB from hostedtoolcache & SDKs)
+          if: steps.check_done.outputs.done != 'true'
+          run: |
+            set -euo pipefail
+            df -h
+            xcrun simctl delete all || true
+            xcrun simctl runtime delete all || true
+            sudo rm -rf /Users/runner/hostedtoolcache/* /Users/runner/Library/Android/sdk /usr/local/share/dotnet /usr/local/lib/node_modules || true
+            brew cleanup --prune=all || true
+            df -h
 
           FREE_GB=$(df -g "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')
           echo "Available disk space: ${FREE_GB} GB"
