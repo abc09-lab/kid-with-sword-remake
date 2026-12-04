@@ -13,6 +13,16 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 240
     steps:
+      - name: 0. 檢查私人倉庫是否已有最新成品
+        id: check_done
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
+        run: |
+          COUNT=$(gh release list -R abc09-lab/oot-builds --limit 1 --json tagName --jq 'length')
+          if [ "$COUNT" -gt "0" ]; then
+            echo "私人倉庫已有成品，自動跳過本次編譯"
+            exit 0
+          fi
       - name: 1. 安全清理非 Xcode 緩存
         run: |
           set -euo pipefail
