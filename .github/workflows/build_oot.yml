@@ -138,6 +138,7 @@ jobs:
             --title-id 0400486024DEC000 \
             --romfs separate \
             --gpu none \
+            --allow-other-metal \
             -o "$GITHUB_WORKSPACE/$IPA_NAME"
 
           test -s "$GITHUB_WORKSPACE/$IPA_NAME"
