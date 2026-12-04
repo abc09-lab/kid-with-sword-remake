@@ -73,10 +73,12 @@ jobs:
             --gpu none \
             -o OoT_Cheemu21_L10_5.ipa
 
-      - name: 6. 輸出成品 IPA
-        if: steps.check_done.outputs.done == 'false'
-        uses: actions/upload-artifact@v4
-        with:
-          name: OoT_Cheemu21_L10_5
-          path: OoT_Cheemu21_L10_5.ipa
-          retention-days: 7
+      - name: 6. 切分 450MB 並上傳至 GitHub Releases（繞過 500MB Artifact 上限）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          7z a -mx0 -v450m OoT_Cheemu21_L10_5.7z OoT_Cheemu21_L10_5.ipa
+          gh release delete oot-l10-5-build -R ${{ github.repository }} -y || true
+          gh release create oot-l10-5-build OoT_Cheemu21_L10_5.7z.* \
+            -R ${{ github.repository }} --title "OoT L10.5 Slim IPA" --notes "自動編譯成品"
+
