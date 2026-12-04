@@ -30,17 +30,20 @@ workflows:
 
           mkdir -p /Users/builder/oot_cache/shader
 
-      - name: 2. Download and extract NUP from Google Drive
+      - name: 2. Download NUP (Buzzheavier 14G + Google Drive 9.5G)
         script: |
           set -euo pipefail
           rm -rf nup_dir oot.z01 oot.zip
           mkdir -p nup_dir
 
-          test -n "${NUP_ID_1:-}"
+          test -n "${BUZZHEAVIER_URL_1:-}"
           test -n "${NUP_ID_2:-}"
           test -n "${GAME_ZIP_PASS:-}"
 
-          /Users/builder/venv/bin/gdown "$NUP_ID_1" -O oot.z01
+          curl --fail --location --retry 5 --retry-all-errors \
+            --retry-delay 10 --connect-timeout 30 \
+            "$BUZZHEAVIER_URL_1" --output oot.z01
+
           /Users/builder/venv/bin/gdown "$NUP_ID_2" -O oot.zip
 
           test -s oot.z01
