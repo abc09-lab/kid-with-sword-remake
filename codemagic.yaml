@@ -47,14 +47,14 @@ workflows:
       - name: 3. Merge native cache (<3GB) + external cache, build, and export overflow
         script: |
           set -euo pipefail
-          ROOT_DIR="$PWD"
-          BUILD_DIR="$ROOT_DIR/nup_dir/0400486024DEC000_build"
+          export ROOT_DIR="$PWD"
+          export BUILD_DIR="$ROOT_DIR/nup_dir/0400486024DEC000_build"
           NUP_FILE=$(find "$ROOT_DIR/nup_dir" -type f -iname "*.nup" -print -quit)
           test -n "$NUP_FILE"
 
           mkdir -p "$BUILD_DIR/shader" /Users/builder/oot_cache/shader
 
-          # 1. 還原 Codemagic 原生快取（< 2.6GB）
+          # 1. 還原 Codemagic 原生 1.10 GB 快取
           rsync -a /Users/builder/oot_cache/shader/ "$BUILD_DIR/shader/"
 
           # 2. 若有設定外部額外快取直鏈（EXTRA_CACHE_URL），自動下載並合併
@@ -88,7 +88,7 @@ workflows:
           BUILD_RC=$?
           set -e
 
-          # 3. 智慧分流：前 2500MB 留給 Codemagic 原生快取，超出部分打包進 Artifacts 供你下載
+          # 3. 智慧分流：前 1100MB 保留現有雲端快取，所有新增著色器打包進 Artifacts 供你下載
           rm -rf /Users/builder/oot_cache/shader/* "$ROOT_DIR/overflow_shader"
           mkdir -p /Users/builder/oot_cache/shader "$ROOT_DIR/overflow_shader"
 
@@ -97,7 +97,7 @@ workflows:
           src = os.environ["BUILD_DIR"] + "/shader"
           native_dst = "/Users/builder/oot_cache/shader"
           overflow_dst = os.environ["ROOT_DIR"] + "/overflow_shader"
-          limit_bytes = 2500 * 1024 * 1024  # 嚴格控制在 2.5GB 內，絕不超 3GB
+          limit_bytes = 1100 * 1024 * 1024  # 保留 1.10GB 原生快取，溢出部分全數匯出下載
           current = 0
           for root, _, files in os.walk(src):
               rel = os.path.relpath(root, src)
@@ -126,7 +126,7 @@ workflows:
               echo "SUCCESS: Final IPA generated!"
               ;;
             124|137|143)
-              echo "Timeout reached safely; native cache (<2.5GB) saved & overflow exported."
+              echo "Timeout reached safely; native cache saved & overflow exported."
               ;;
             *)
               exit "$BUILD_RC"
