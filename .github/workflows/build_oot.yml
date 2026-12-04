@@ -71,7 +71,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/oot-venv"
           "$RUNNER_TEMP/oot-venv/bin/python" -m pip install --upgrade pip
           "$RUNNER_TEMP/oot-venv/bin/python" -m pip install \
-            gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+            gdown lz4 "capstone>=5,<6" fonttools nsz zbic
 
           xcodebuild -version
           xcode-select -p
