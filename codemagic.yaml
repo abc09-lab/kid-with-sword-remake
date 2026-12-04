@@ -20,7 +20,7 @@ workflows:
           python3 -m venv /Users/builder/venv
           /Users/builder/venv/bin/python -m pip install --upgrade pip
           /Users/builder/venv/bin/python -m pip install \
-            gdown lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
+            lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
 
           command -v gtimeout
           xcodebuild -downloadComponent MetalToolchain
@@ -30,19 +30,29 @@ workflows:
 
           mkdir -p /Users/builder/oot_cache/shader
 
-      - name: 2. Download and extract NUP
+      - name: 2. Download and extract NUP from Buzzheavier
         script: |
           set -euo pipefail
           rm -rf nup_dir oot.z01 oot.zip
           mkdir -p nup_dir
 
-          test -n "${NUP_ID_1:-}"
-          test -n "${NUP_ID_2:-}"
+          test -n "${BUZZHEAVIER_URL_1:-}"
+          test -n "${BUZZHEAVIER_URL_2:-}"
           test -n "${GAME_ZIP_PASS:-}"
 
-          /Users/builder/venv/bin/gdown "$NUP_ID_1" -O oot.z01
-          /Users/builder/venv/bin/gdown "$NUP_ID_2" -O oot.zip
+          curl --fail --location --retry 5 --retry-all-errors \
+            --retry-delay 10 --connect-timeout 30 \
+            "$BUZZHEAVIER_URL_1" --output oot.z01
+
+          curl --fail --location --retry 5 --retry-all-errors \
+            --retry-delay 10 --connect-timeout 30 \
+            "$BUZZHEAVIER_URL_2" --output oot.zip
+
+          test -s oot.z01
+          test -s oot.zip
           ls -lh oot.z01 oot.zip
+
+          7z t oot.zip -p"$GAME_ZIP_PASS"
           7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
 
@@ -66,8 +76,6 @@ workflows:
 
           mkdir -p "$BUILD_DIR/shader" /Users/builder/oot_cache/shader
           rsync -a /Users/builder/oot_cache/shader/ "$BUILD_DIR/shader/"
-
-          xcodebuild -downloadComponent MetalToolchain
 
           START_TS=$(cat /tmp/build_start_ts)
           ELAPSED=$(( $(date +%s) - START_TS ))
