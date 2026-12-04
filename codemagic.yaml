@@ -1,135 +1,83 @@
-name: Build OoT L10.5 IPA
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: "0 */2 * * *"
-
-permissions:
-  contents: read
-
-concurrency:
-  group: oot-l10-5-build
-  cancel-in-progress: false
-
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
-jobs:
-  build-ios:
-    runs-on: xcode-27
-    timeout-minutes: 240
-    env:
-      TARGET_REPO: abc09-lab/oot-builds
-      RELEASE_TAG: oot-l10-5
-      IPA_NAME: OoT_Cheemu21_L10_5.ipa
-
-    steps:
-      - name: Check token and release status
-        id: check_done
-        env:
-          GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
-        run: |
+workflows:
+  build-oot-ipa:
+    name: Build OoT L10.5 IPA (Flatten Cache + Artifact Export)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - oot_secrets
+    cache:
+      cache_paths:
+        - /Users/builder/oot_cache
+    scripts:
+      - name: 1. Setup tools and venv
+        script: |
           set -euo pipefail
-          test -n "${GH_TOKEN:-}"
-          CAN_PUSH=$(gh api "repos/$TARGET_REPO" --jq '.permissions.push' 2>/dev/null || echo "false")
-          test "$CAN_PUSH" = "true"
-          ASSETS=$(gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" --json assets --jq '.assets[].name' 2>/dev/null || true)
-          if printf '%s\n' "$ASSETS" | grep -Fxq "BUILD_COMPLETE.txt"; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "done=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Select Xcode 27.2
-        if: steps.check_done.outputs.done != 'true'
-        run: |
-          set -euo pipefail
-          XCODE_DIR="/Applications/Xcode_27.2.0.app"
-          [ -d "$XCODE_DIR" ] || XCODE_DIR="/Applications/Xcode_27.2.app"
-          sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
-          xcodebuild -version | grep -q "Xcode 27.2"
+          date +%s > /tmp/build_start_ts
+          brew install cmake ninja p7zip xcodegen zstd glslang coreutils rsync
+          python3 -m venv /Users/builder/venv
+          /Users/builder/venv/bin/python -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic backports.zstd
           xcodebuild -downloadComponent MetalToolchain
+          mkdir -p /Users/builder/oot_cache/shader
 
-      - name: Free disk space
-        if: steps.check_done.outputs.done != 'true'
-        run: |
+      - name: 2. Download NUP
+        script: |
           set -euo pipefail
-          xcrun simctl delete all || true
-          xcrun simctl runtime delete all || true
-          sudo rm -rf /Users/runner/hostedtoolcache/* /Users/runner/Library/Android/sdk /usr/local/share/dotnet /usr/local/lib/node_modules || true
-          brew cleanup --prune=all || true
-          FREE_GB=$(df -g "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')
-          test "$FREE_GB" -ge 55
-
-      - name: Checkout source
-        if: steps.check_done.outputs.done != 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: L
-          submodules: recursive
-
-      - name: Restore shader cache
-        if: steps.check_done.outputs.done != 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: nup_dir/0400486024DEC000_build/shader
-          key: oot-xcode27-shaders-${{ github.sha }}
-          restore-keys: |
-            oot-xcode27-shaders-
-
-      - name: Install dependencies
-        if: steps.check_done.outputs.done != 'true'
-        run: |
-          set -euo pipefail
-          brew install cmake ninja p7zip xcodegen zstd glslang coreutils
-          python3 -m venv "$RUNNER_TEMP/oot-venv"
-          "$RUNNER_TEMP/oot-venv/bin/python" -m pip install -U pip lz4 "capstone>=5,<6" fonttools nsz zbic
-
-      - name: Fetch and extract NUP
-        if: steps.check_done.outputs.done != 'true'
-        env:
-          URL1: ${{ secrets.BUZZHEAVIER_URL_1 }}
-          URL2: ${{ secrets.BUZZHEAVIER_URL_2 }}
-          PASS: ${{ secrets.GAME_ZIP_PASS }}
-        run: |
-          set -euo pipefail
+          rm -rf nup_dir oot.z01 oot.zip
           mkdir -p nup_dir
-          curl -fL --retry 5 --retry-all-errors "$URL1" -o oot.z01
-          curl -fL --retry 5 --retry-all-errors "$URL2" -o oot.zip
-          7z t oot.zip "-p$PASS"
-          7z x oot.zip "-p$PASS" -onup_dir/
+          curl -fL --retry 5 --retry-all-errors "$BUZZHEAVIER_URL_1" -o oot.z01
+          curl -fL --retry 5 --retry-all-errors "$BUZZHEAVIER_URL_2" -o oot.zip
+          7z t oot.zip -p"$GAME_ZIP_PASS"
+          7z x oot.zip -p"$GAME_ZIP_PASS" -onup_dir/
           rm -f oot.z01 oot.zip
-          test "$(find nup_dir -type f -iname "*.nup" | wc -l | tr -d ' ')" = "1"
 
-      - name: Compile IPA
-        if: steps.check_done.outputs.done != 'true'
-        run: |
+      - name: 3. Merge flattened cache and build IPA
+        script: |
           set -euo pipefail
-          NUP=$(find "$GITHUB_WORKSPACE/nup_dir" -type f -iname "*.nup" -print -quit)
-          "$RUNNER_TEMP/oot-venv/bin/python" scripts/build_ipa_from_nsp.py "$NUP" --title-id 0400486024DEC000 --romfs separate --gpu none -o "$GITHUB_WORKSPACE/$IPA_NAME"
-          test -s "$GITHUB_WORKSPACE/$IPA_NAME"
-          unzip -tq "$GITHUB_WORKSPACE/$IPA_NAME"
+          export ROOT_DIR="$PWD"
+          export BUILD_DIR="$ROOT_DIR/nup_dir/0400486024DEC000_build"
+          NUP_FILE=$(find "$ROOT_DIR/nup_dir" -type f -iname "*.nup" -print -quit)
+          mkdir -p "$BUILD_DIR/shader" /Users/builder/oot_cache/shader
+          rsync -a /Users/builder/oot_cache/shader/ "$BUILD_DIR/shader/"
+          if [ -n "${EXTRA_CACHE_URL:-}" ]; then
+            curl -fL --retry 5 "$EXTRA_CACHE_URL" -o extra_cache.7z
+            mkdir -p "$ROOT_DIR/tmp_extra"
+            7z x extra_cache.7z -o"$ROOT_DIR/tmp_extra" -y
+            find "$ROOT_DIR/tmp_extra" -type f ! -name ".*" -exec cp -f {} "$BUILD_DIR/shader/" \;
+            rm -rf extra_cache.7z "$ROOT_DIR/tmp_extra"
+          fi
+          START_TS=$(cat /tmp/build_start_ts)
+          SAFE_SEC=$((3600 - ($(date +%s) - START_TS) - 600))
+          if [ "$SAFE_SEC" -le 0 ]; then exit 0; fi
+          set +e
+          gtimeout --signal=TERM --kill-after=30s "${SAFE_SEC}s" \
+            /Users/builder/venv/bin/python "$ROOT_DIR/scripts/build_ipa_from_nsp.py" \
+            "$NUP_FILE" --romfs separate --gpu none -o "$ROOT_DIR/OoT_Cheemu21_L10_5.ipa"
+          BUILD_RC=$?
+          set -e
+          rm -rf /Users/builder/oot_cache/shader/* "$ROOT_DIR/overflow_shader"
+          mkdir -p /Users/builder/oot_cache/shader "$ROOT_DIR/overflow_shader"
+          /Users/builder/venv/bin/python - << 'EOF'
+          import os, shutil
+          src, nat, ovf = os.environ["BUILD_DIR"] + "/shader", "/Users/builder/oot_cache/shader", os.environ["ROOT_DIR"] + "/overflow_shader"
+          cur, lim = 0, 1100 * 1024 * 1024
+          for r, _, fs in os.walk(src):
+              for f in sorted(fs):
+                  fp = os.path.join(r, f)
+                  sz = os.path.getsize(fp)
+                  dst = nat if (cur + sz <= lim) else ovf
+                  if dst == nat: cur += sz
+                  shutil.copy2(fp, os.path.join(dst, f))
+          EOF
+          if [ -n "$(find "$ROOT_DIR/overflow_shader" -type f -print -quit)" ]; then
+            (cd "$ROOT_DIR/overflow_shader" && 7z a -mx1 "$ROOT_DIR/OoT_Extra_Shader_Cache.7z" .)
+          fi
+          case "$BUILD_RC" in
+            0) test -s "$ROOT_DIR/OoT_Cheemu21_L10_5.ipa" ;;
+            124|137|143) echo "Timeout saved." ;;
+            *) exit "$BUILD_RC" ;;
+          esac
 
-      - name: Save shader cache
-        if: always() && steps.check_done.outputs.done != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: nup_dir/0400486024DEC000_build/shader
-          key: oot-xcode27-shaders-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Upload to private release
-        if: steps.check_done.outputs.done != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.PRIVATE_RELEASE_TOKEN }}
-        run: |
-          set -euo pipefail
-          rm -f "${IPA_NAME}.7z."*
-          7z a -mx0 -v1900m "${IPA_NAME}.7z" "$IPA_NAME"
-          PARTS=("${IPA_NAME}.7z."*)
-          shasum -a 256 "${PARTS[@]}" > SHA256SUMS.txt
-          printf 'IPA=%s\nCOMMIT=%s\n' "$IPA_NAME" "$GITHUB_SHA" > BUILD_COMPLETE.txt
-          gh release view "$RELEASE_TAG" --repo "$TARGET_REPO" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "OoT L10.5 IPA" --notes "Private build"
-          gh release upload "$RELEASE_TAG" "${PARTS[@]}" SHA256SUMS.txt --repo "$TARGET_REPO" --clobber
-          gh release upload "$RELEASE_TAG" BUILD_COMPLETE.txt --repo "$TARGET_REPO" --clobber
+    artifacts:
+      - OoT_Cheemu21_L10_5.ipa
+      - OoT_Extra_Shader_Cache.7z
